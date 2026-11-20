@@ -43,7 +43,7 @@ from collections import Counter, defaultdict
 from . import guide, labels, model, pool, state, voice
 
 COUNTS = (3, 5, 8)
-METHOD = "brief-3"
+METHOD = "brief-4"
 PAIRS_PER_AUDIENCE = 12
 WORST, RANDOM = 20, 10
 
