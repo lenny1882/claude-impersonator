@@ -1,5 +1,7 @@
 # builds-sync
 
+Version 0.1.0. PLAN §5 specifies the AWS transport.
+
 Carries voice and decision builds, and the live records the runtimes write,
 between machines through one private git repo in which every file is
 encrypted with `age`.
