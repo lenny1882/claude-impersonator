@@ -848,6 +848,14 @@ plan text lives and which event marks it final:
 - A case starts only from the owner's own messages; other people's are read
   as context around it. A decision someone else made becomes a case only
   where the owner acted on it or passed it on.
+- An instruction or review comment from the owner is a decision when the
+  stretch shows another way it could have gone (the code as written, a plan
+  someone else put, what Claude did); one with no other way in sight
+  (errands, status, thanks, requests for information) is not. Options are
+  only those written in the stretch: a choice with none written ends as the
+  owner's own answer and is dictated, and own_pick needs written options.
+  An outcome is kept only where later in the stretch shows it carried out
+  or standing; where nothing later shows either, it is unknown.
 - A case covers the whole exchange, from the question to where it is settled
   or dropped, across as many messages as that takes. Its fields beyond those
   below: `options_offered`, `options_added`, `recommended_first`,
