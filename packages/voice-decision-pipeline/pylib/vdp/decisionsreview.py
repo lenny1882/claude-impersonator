@@ -265,20 +265,29 @@ def decisions_check_page():
     for ref in d["ids"]:
         cs = decisions.case(ref, fin)
         u = us.get(ref.rsplit("#", 1)[0])
+        aud = E((u or {}).get("source", ""))
+        if cs is None:
+            cards.append(f"<div class=card data-aud='{aud}' data-need='' data-have=''><p class=meta>Graded out on the "
+                         "disagreement page (Neither, or not a decision): nothing to check.</p></div>")
+            continue
         v = d["answers"].get(ref)
-        cards.append(f"<div class=card data-aud='{E((u or {}).get('source', ''))}' data-need='v' data-have='{'v' if v else ''}'>"
-                     f"{case_block(cs) if cs else '<p class=meta>(gone)</p>'}{unit_block(u)}<div class=row>"
+        cards.append(f"<div class=card data-aud='{aud}' data-need='v' data-have='{'v' if v else ''}'>"
+                     f"{case_block({**cs, 'quote': ''})}<p class=meta>Where it comes from (quote marked):</p>"
+                     f"{passage(u, [cs.get('quote')])}{unit_block(u)}<div class=row>"
                      + "".join(f"<button class=v data-v={x} aria-pressed={'true' if v == x else 'false'} "
                                f"onclick=\"dck(this,'{ref}','{x}')\">{lab}</button>"
                                for x, lab in (("right", "Holds the decision as made"), ("wrong", "Wrong")))
                      + "</div></div>")
-    r = decisions.check_result()
+    r = decisions.check_result(fin)
+    gone = f" ({r['gone']} graded out on the disagreement page need none)" if r["gone"] else ""
     return _page("Case check", f"""<script>function dck(el,ref,v){{vpost('/api/decisions/check',{{ref,verdict:v}}).then(()=>{{
 const c=el.closest('.card');for(const b of c.querySelectorAll('button.v'))b.setAttribute('aria-pressed',b.dataset.v===v?'true':'false');vhave(c,'v')}})}}</script>
-<p>Round {r['round']}: {r['answered']} of {r['size']} answered, {r['wrong']} wrong; more than
+<p>Round {r['round']}: {r['answered']} of {r['size']} answered{gone}, {r['wrong']} wrong; more than
 {decisions.CHECK_MAX_WRONG} wrong fails, and then the prompt is changed and both passes read again.
 Mark each case right if it holds the decision as it was made: the question, the options, the choice,
-whose it was, the kind and the outcome. Open "what the passes read" to see the stretch.</p>
+whose it was, the kind and the outcome. Under each case, the message its quote comes from (the quote
+marked) and {AROUND} messages either side cut to {CONTEXT_CHARS} characters; the whole stretch is one
+click down. Grade the disagreements first: a case graded out there leaves the check.</p>
 {source_nav()}
 {''.join(cards)}""")
 
@@ -330,6 +339,8 @@ def post(path, body):
         d = state.read_json(decisions.check_file(), None) or {}
         if body.get("ref") not in d.get("ids", []) or body.get("verdict") not in ("right", "wrong"):
             raise ValueError("not in the case check")
+        if decisions.case(body["ref"]) is None:
+            raise ValueError("that case was graded out on the disagreement page; reload the page")
         d["answers"][body["ref"]] = body["verdict"]
         state.write_json(decisions.check_file(), d)
         return "ok"

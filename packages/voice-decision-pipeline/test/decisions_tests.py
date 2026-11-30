@@ -137,10 +137,24 @@ except ValueError:
 check("a grade that doesn't fit the decision is refused", refused)
 decisionsreview.post("/api/decisions/disagree", {"unit": u, "item": key, "pick": "neither"})
 check("a decision graded Neither is left out of the final reading", decisions.final()[u] == [], decisions.final()[u])
+gone = [ref for ref in c["ids"] if decisions.case(ref) is None]
+check("a check case whose decision was graded out is gone", gone and all(r.startswith(u + "#") for r in gone), gone)
+try:
+    decisionsreview.post("/api/decisions/check", {"ref": gone[0], "verdict": "right"})
+    refused = False
+except ValueError:
+    refused = True
+check("a gone check case can't be answered", refused)
 for ref in c["ids"]:
-    decisionsreview.post("/api/decisions/check", {"ref": ref, "verdict": "right"})
+    if ref not in gone:
+        decisionsreview.post("/api/decisions/check", {"ref": ref, "verdict": "right"})
 r = decisions.check_result()
-check("a case check with nothing wrong passes", r["done"] and r["passed"], r)
+check("a case check with nothing wrong passes, gone cases needing no answer",
+      r["done"] and r["passed"] and r["gone"] == len(gone) and r["size"] == len(c["ids"]) - len(gone), r)
+pg = decisionsreview.get("/decisions/check")
+check("the case-check page shows a gone case without buttons and live ones with the passage",
+      "nothing to check" in pg and "Where it comes from (quote marked)" in pg
+      and pg.count("Holds the decision as made") == len(c["ids"]) - len(gone), pg[:2000])
 for pg in ("/decisions", "/decisions/check", "/decisions/disagree"):
     html = decisionsreview.get(pg)
     check(f"page {pg} renders", html and "Traceback" not in html)

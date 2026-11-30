@@ -711,15 +711,21 @@ def draw_check(new=False):
     return d
 
 
-def check_result():
+def check_result(fin=None):
+    """Where the case check stands. A case graded out on the disagreement
+    page is gone: it needs no answer, and one given before counts for
+    nothing. fin is final_tagged(), passed in when the caller has it."""
     d = state.read_json(check_file(), None) or {}
     if not d.get("ids"):
         return {"drawn": False}
-    a = d["answers"]
+    fin = final_tagged() if fin is None else fin
+    live = [r for r in d["ids"] if case(r, fin) is not None]
+    a = {r: d["answers"][r] for r in live if r in d["answers"]}
     wrong = sum(1 for x in a.values() if x == "wrong")
-    done = len(a) == len(d["ids"])
-    return {"drawn": True, "round": d["round"], "size": len(d["ids"]), "answered": len(a), "wrong": wrong,
-            "done": done, "passed": done and wrong <= CHECK_MAX_WRONG, "failed": wrong > CHECK_MAX_WRONG}
+    done = len(a) == len(live)
+    return {"drawn": True, "round": d["round"], "size": len(live), "gone": len(d["ids"]) - len(live),
+            "answered": len(a), "wrong": wrong, "done": done, "passed": done and wrong <= CHECK_MAX_WRONG,
+            "failed": wrong > CHECK_MAX_WRONG}
 
 
 def case(ref, fin=None):
