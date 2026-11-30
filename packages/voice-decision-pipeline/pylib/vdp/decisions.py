@@ -29,9 +29,11 @@ review page (prompt_version, approved()).
 import difflib
 import hashlib
 import json
+import os
 import random
 import re
-from collections import defaultdict
+import threading
+from collections import Counter, defaultdict
 
 from . import state
 
@@ -413,13 +415,34 @@ def pass_file(which):
 
 
 def read_pass(which):
-    """{unit id: row} of a pass under the current prompt; the last row wins."""
-    pv = prompt_version()
+    """{unit id: row} of a pass, the newest row per unit winning, whatever
+    prompt it was read under: a changed prompt reaches the units a redo sends
+    again (redo_set), as the voice labels do."""
     out = {}
     for r in state.read_jsonl(pass_file(which)):
-        if r.get("prompt") == pv:
-            out[r["unit"]] = r
+        out[r["unit"]] = r
     return out
+
+
+def redo_set(redo, pv):
+    """The unit ids a redo under prompt pv sends to both passes, worked out
+    once and saved, so both send the same units even after the first has
+    rewritten its readings. Each name in redo is a kind (units where either
+    pass found a decision of that kind), a compared field or "found" (units
+    whose two readings differ on it, by the per-decision pairing), or "all"."""
+    key = f"{pv}:{','.join(sorted(redo))}"
+    f = path(f"redo-{hashlib.sha1(key.encode()).hexdigest()[:12]}.json")
+    saved = state.read_json(f, None)
+    if saved and saved.get("key") == key:
+        return set(saved["ids"])
+    fp, sp = read_pass("first"), read_pass("second")
+    hit = set()
+    for u in set(fp) | set(sp):
+        fc, sc = (fp.get(u) or {}).get("decisions", []), (sp.get(u) or {}).get("decisions", [])
+        if "all" in redo or {c["kind"] for c in fc + sc} & redo or set(item_fields(fc, sc)) & redo:
+            hit.add(u)
+    state.write_json(f, {"key": key, "prompt": pv, "redo": sorted(redo), "ids": sorted(hit)})
+    return hit
 
 
 def sample_state():
@@ -432,8 +455,12 @@ def to_send(us):
     return [u for u in us if u["candidate"] or u["id"] in s]
 
 
-def run(which, log=print):
-    """One pass over the units still to read under the current prompt, in
+REDO_NAMES = ("all", "found") + COMPARED
+
+
+def run(which, redo=(), log=print):
+    """One pass over the units it hasn't read, or with redo over the units
+    redo_set chooses that it hasn't read under the current prompt, in
     batches; a usage limit stops it cleanly (exit 6) after the last whole
     batch, and the same command resumes."""
     from . import model, voice
@@ -446,8 +473,19 @@ def run(which, log=print):
     state.write_jsonl(path("units.jsonl"), allu)
     us = to_send(allu)
     done = read_pass(which)
-    todo = [u for u in us if u["id"] not in done]
     pv = prompt_version()
+    redo = set(redo)
+    if redo:
+        bad = sorted(redo - set(c["kinds"]) - set(REDO_NAMES))
+        if bad:
+            raise SystemExit(f"voice-decision-pipeline: unknown redo name {', '.join(bad)} "
+                             f"(a kind, a field, found or all)")
+        hit = redo_set(redo, pv)
+        todo = [u for u in us if u["id"] in hit and (done.get(u["id"]) or {}).get("prompt") != pv]
+        log(f"   redo {','.join(sorted(redo))}: {len(hit)} units chosen, {len(hit) - len(todo)} already read "
+            "again in this pass")
+    else:
+        todo = [u for u in us if u["id"] not in done]
     system, sch, b = system_prompt(c), schema(c), c["batch"]
     log(f"== decisions {which}: {len(todo)} of {len(us)} units to send, {(len(todo) + b - 1) // b} calls, prompt {pv}")
     sent = 0
@@ -575,62 +613,76 @@ def items(fc, sc):
     the questions or quotes are; where that finds no difference, by the
     comparison's own pairing (kind, then question)."""
     pairs, of, os_ = pair(fc, sc)
-    if all(short(fc[i]) == short(sc[j]) for i, j in pairs) and not of and not os_:
+    if not compare(fc, sc) or (all(short(fc[i]) == short(sc[j]) for i, j in pairs) and not of and not os_):
+        # Readings the comparison finds alike are alike decision by decision.
         ia = sorted(range(len(fc)), key=lambda i: _key(fc[i]))
         ib = sorted(range(len(sc)), key=lambda j: _key(sc[j]))
-        pairs = sorted(zip(ia, ib))
+        pairs, of, os_ = sorted(zip(ia, ib)), [], []
     out = [{"key": f"{i}:{j}", "first": i, "second": j, "same": short(fc[i]) == short(sc[j])} for i, j in pairs]
     out += [{"key": f"{i}:-", "first": i, "second": None, "same": False} for i in of]
     out += [{"key": f"-:{j}", "first": None, "second": j, "same": False} for j in os_]
     return out
 
 
-# What an item can be graded: a decision both found, read differently, takes
-# the side that holds it (or neither); one only one side found is a decision
-# as stated or isn't.
-PAIR_PICKS = ("first", "second", "neither")
-ONE_PICKS = ("yes", "no")
+# What an item can be graded. A decision both found but read differently
+# takes the side that holds it as made, or neither; one only one side found
+# is the owner's decision as stated, or a decision but not the owner's, or not
+# a decision. Either pass can find someone else's decision, so "notmine" is
+# open to both kinds.
+PAIR_PICKS = ("first", "second", "neither", "notmine")
+ONE_PICKS = ("mine", "notmine", "no")
+KEPT = ("first", "second", "mine")
+
+
+def _grade(per_unit, key):
+    """One stored grade as {pick, sig}; anything else (a grade stored
+    without the cases it was given against) counts as not given."""
+    g = (per_unit or {}).get(key)
+    return g if isinstance(g, dict) else {}
+
+
+def _sig(fc, sc, it):
+    """What a grade was given against: the two cases it compared. A grade
+    whose cases have since been read again no longer applies."""
+    x = fc[it["first"]] if it["first"] is not None else None
+    y = sc[it["second"]] if it["second"] is not None else None
+    return hashlib.sha1(json.dumps([x, y], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def final_tagged():
-    """{unit id: [(tag, case)]}: the second pass's reading, with the owner's
-    grades applied. A unit graded decision by decision keeps each decision
-    from the side picked, drops one graded neither or not a decision, and
-    keeps the second pass's reading of one not yet graded. The tag names the
-    case stably (s<j> for the second pass's case j or the first pass's case
-    paired with it, f<i> for one only the first pass found), so grading one
-    decision never moves another's check id. An older whole-unit grade
-    still applies where a unit has no decision grades."""
+    """{unit id: [(tag, case)]}: the first pass's reading (the default, as
+    the voice labels take the first labeller's), with the owner's grades
+    applied. Graded decision by decision: one read differently is taken from
+    the side picked and dropped for neither or not the owner's; one only one
+    pass found is kept only where graded the owner's, apart from one only the
+    first pass found and not yet graded, which stays as the default. The tag
+    names the case stably: f<i> for the first pass's case i or the second's
+    paired with it, s<j> for one only the second pass found."""
     f, s = read_pass("first"), read_pass("second")
-    g = state.read_json(grades_file(), None) or {}
-    whole, per = g.get("answers", {}), g.get("items", {})
+    per = (state.read_json(grades_file(), None) or {}).get("items", {})
     out = {}
-    for u, r in s.items():
-        sc = r["decisions"]
-        fc = (f.get(u) or {}).get("decisions")
-        if u in per and fc is not None:
-            v, kept = per[u], []
-            for it in sorted(items(fc, sc), key=lambda x: (x["second"] is None, x["second"] or 0, x["first"] or 0)):
-                i, j, p = it["first"], it["second"], v.get(it["key"])
-                if i is not None and j is not None:
-                    if it["same"] or p in (None, "second"):
-                        kept.append((f"s{j}", sc[j]))
-                    elif p == "first":
-                        kept.append((f"s{j}", fc[i]))
-                elif j is not None:
-                    if p != "no":
-                        kept.append((f"s{j}", sc[j]))
-                elif p == "yes":
-                    kept.append((f"f{i}", fc[i]))
-            out[u] = kept
-            continue
-        pick = (whole.get(u) or {}).get("pick")
-        if pick == "neither":
-            continue
-        if pick == "first" and fc is not None:
+    for u, r in f.items():
+        fc = r["decisions"]
+        sc = (s.get(u) or {}).get("decisions")
+        if sc is None or u not in per:
             out[u] = [(f"f{i}", c) for i, c in enumerate(fc)]
-        else:
-            out[u] = [(f"s{j}", c) for j, c in enumerate(sc)]
+            continue
+        kept = []
+        for it in sorted(items(fc, sc), key=lambda x: (x["first"] is None, x["first"] or 0, x["second"] or 0)):
+            i, j = it["first"], it["second"]
+            g = _grade(per[u], it["key"])
+            p = g.get("pick") if g.get("sig") == _sig(fc, sc, it) else None
+            if i is not None and j is not None:
+                if it["same"] or p in (None, "first"):
+                    kept.append((f"f{i}", fc[i]))
+                elif p == "second":
+                    kept.append((f"f{i}", sc[j]))
+            elif i is not None:
+                if p in (None, "mine"):
+                    kept.append((f"f{i}", fc[i]))
+            elif p == "mine":
+                kept.append((f"s{j}", sc[j]))
+        out[u] = kept
     return out
 
 
@@ -640,45 +692,118 @@ def final():
 
 
 def grade(unit, key, pick):
-    """Record the owner's grade for one decision of a sampled disagreement."""
+    """Record the owner's grade for one decision of a sampled disagreement,
+    with the two cases it was given against."""
     d = state.read_json(grades_file(), None) or {}
     if unit not in d.get("ids", []):
         raise ValueError("not in the disagreement sample")
-    f, s = read_pass("first").get(unit), read_pass("second").get(unit)
-    it = next((x for x in items((f or {}).get("decisions", []), (s or {}).get("decisions", []))
-               if x["key"] == key and not x["same"]), None)
+    fc = (read_pass("first").get(unit) or {}).get("decisions", [])
+    sc = (read_pass("second").get(unit) or {}).get("decisions", [])
+    it = next((x for x in items(fc, sc) if x["key"] == key and not x["same"]), None)
     if not it:
         raise ValueError("no such decision in that unit; reload the page")
     if pick not in (PAIR_PICKS if it["first"] is not None and it["second"] is not None else ONE_PICKS):
         raise ValueError(f"{pick} isn't a grade for that decision")
-    d.setdefault("items", {}).setdefault(unit, {})[key] = pick
+    d.setdefault("items", {}).setdefault(unit, {})[key] = {"pick": pick, "sig": _sig(fc, sc, it)}
     state.write_json(grades_file(), d)
 
 
+def unit_grades(fc, sc, per_unit):
+    """{item key: pick} of one unit's grades still standing (given against
+    the cases it holds now)."""
+    out = {}
+    for it in items(fc, sc):
+        g = _grade(per_unit, it["key"])
+        if g.get("sig") and g["sig"] == _sig(fc, sc, it):
+            out[it["key"]] = g["pick"]
+    return out
+
+
 def grades_result():
-    """How the graded decisions went, by model: {total, graded, first, second,
-    neither, only: {first: {yes, no}, second: {yes, no}}}."""
+    """How the graded decisions went, by pass: {total, graded, first, second,
+    neither, notmine, only: {first: {mine, notmine, no}, second: {...}}}."""
     d = state.read_json(grades_file(), None) or {}
     f, s = read_pass("first"), read_pass("second")
     per = d.get("items", {})
-    out = {"total": 0, "graded": 0, "first": 0, "second": 0, "neither": 0,
-           "only": {"first": {"yes": 0, "no": 0}, "second": {"yes": 0, "no": 0}}}
+    out = {"total": 0, "graded": 0, "first": 0, "second": 0, "neither": 0, "notmine": 0,
+           "only": {w: {p: 0 for p in ONE_PICKS} for w in ("first", "second")}}
     for u in d.get("ids", []):
         if u not in f or u not in s:
             continue
-        for it in items(f[u]["decisions"], s[u]["decisions"]):
+        fc, sc = f[u]["decisions"], s[u]["decisions"]
+        for it in items(fc, sc):
             if it["same"]:
                 continue
             out["total"] += 1
-            p = (per.get(u) or {}).get(it["key"])
-            if not p:
+            g = _grade(per.get(u), it["key"])
+            if not g.get("sig") or g["sig"] != _sig(fc, sc, it):
                 continue
             out["graded"] += 1
-            if p in PAIR_PICKS:
-                out[p] += 1
+            if it["first"] is not None and it["second"] is not None:
+                out[g["pick"]] += 1
             else:
-                out["only"]["first" if it["first"] is not None else "second"][p] += 1
+                out["only"]["first" if it["first"] is not None else "second"][g["pick"]] += 1
     return out
+
+
+def item_fields(fc, sc):
+    """Where one unit's two readings differ, decision by decision: each
+    compared field a paired decision is read differently on, and "found"
+    for a decision only one pass found."""
+    out = []
+    for it in items(fc, sc):
+        if it["first"] is None or it["second"] is None:
+            out.append("found")
+        elif not it["same"]:
+            a, b = short(fc[it["first"]]), short(sc[it["second"]])
+            out += [k for k in COMPARED if a[k] != b[k]]
+    return out
+
+
+_RATES = {}
+_RATES_LOCK = threading.Lock()
+
+
+def rates():
+    """How often the two passes disagree, over every unit both read, decision
+    by decision (PLAN §4.9, as the voice labels measure it per purpose):
+    {"fields": {name: {"decisions", "differ", "rate"}}, "kinds": {...}}, a
+    field's rate over every decision either pass found, a kind's over the
+    decisions either pass gave that kind."""
+    # Worked out once per state of the two pass files: it pairs every unit's
+    # decisions, which takes seconds, and the review pages ask on each load.
+    with _RATES_LOCK:
+        return _rates()
+
+
+def _rates():
+    stamp = tuple((os.path.getmtime(pass_file(w)), os.path.getsize(pass_file(w))) if os.path.exists(pass_file(w))
+                  else None for w in PASSES)
+    if _RATES.get("stamp") == stamp:
+        return _RATES["value"]
+    f, s = read_pass("first"), read_pass("second")
+    total, fd = 0, Counter()
+    kn, kd = Counter(), Counter()
+    for u in set(f) & set(s):
+        fc, sc = f[u]["decisions"], s[u]["decisions"]
+        for it in items(fc, sc):
+            x = fc[it["first"]] if it["first"] is not None else None
+            y = sc[it["second"]] if it["second"] is not None else None
+            total += 1
+            ks = {c["kind"] for c in (x, y) if c}
+            for k in ks:
+                kn[k] += 1
+            if x is None or y is None:
+                fd["found"] += 1
+            elif not it["same"]:
+                a, b = short(x), short(y)
+                fd.update(k for k in COMPARED if a[k] != b[k])
+            if x is None or y is None or not it["same"]:
+                kd.update(ks)
+    r = lambda d, n: round(d / n, 3) if n else 0.0
+    _RATES.update(stamp=stamp, value={"fields": {k: {"decisions": total, "differ": fd[k], "rate": r(fd[k], total)} for k in ("found",) + COMPARED},
+            "kinds": {k: {"decisions": kn[k], "differ": kd[k], "rate": r(kd[k], kn[k])} for k in cfg()["kinds"]}})
+    return _RATES["value"]
 
 
 def check_file():
@@ -686,12 +811,15 @@ def check_file():
 
 
 def draw_check(new=False):
-    """The case check: CHECK_SIZE cases spread across source and kind."""
+    """The case check: CHECK_SIZE cases spread across source and kind, from
+    the final reading. Drawn again when the prompt changed, or when the one
+    standing was drawn from another default reading and holds no answers."""
     cur = state.read_json(check_file(), None)
-    if cur and not new and cur.get("prompt") == prompt_version():
+    if cur and not new and cur.get("prompt") == prompt_version() and (
+            cur.get("basis") == "first" or cur.get("answers")):
         return cur
     fin = final_tagged()
-    src = {u: r["source"] for u, r in read_pass("second").items()}
+    src = {u: r["source"] for u, r in read_pass("first").items()}
     cells = defaultdict(list)
     for u, cs in fin.items():
         for tag, cs_ in cs:
@@ -705,8 +833,8 @@ def draw_check(new=False):
         for k in sorted(cells, key=str):
             if cells[k] and len(ids) < CHECK_SIZE:
                 ids.append(cells[k].pop())
-    d = {"round": (cur or {}).get("round", 0) + 1, "prompt": prompt_version(), "ids": ids, "answers": {},
-         "earlier": ((cur or {}).get("earlier", []) + [cur]) if cur else []}
+    d = {"round": (cur or {}).get("round", 0) + 1, "prompt": prompt_version(), "basis": "first", "ids": ids,
+         "answers": {}, "earlier": ((cur or {}).get("earlier", []) + [cur]) if cur else []}
     state.write_json(check_file(), d)
     return d
 
@@ -731,9 +859,8 @@ def check_result(fin=None):
 def case(ref, fin=None):
     """The final case a check id (unit#tag) names, or None where grading
     dropped it; fin is final_tagged(), passed in when many are looked up at
-    once. A bare number as the tag (unit#k) names the second pass's case k."""
+    once."""
     u, t = ref.rsplit("#", 1)
-    t = "s" + t if t.isdigit() else t
     return dict((fin if fin is not None else final_tagged()).get(u) or []).get(t)
 
 
@@ -790,5 +917,6 @@ def status():
     f, s = read_pass("first"), read_pass("second")
     return {"prompt": prompt_version(), "approved": approved(), "first": len(f), "second": len(s),
             "disagreements": len(disagreements()) if f and s else None, "grades": grades_result(),
+            "rates": rates() if f and s else None,
             "check": check_result(),
             "catch": catch_rate() if s else None}

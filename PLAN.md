@@ -864,15 +864,28 @@ plan text lives and which event marks it final:
 - Extraction is two blind passes, Sonnet 5.5 then Opus 5.5, compared on the
   short answers: whether the item holds a decision, the choice, the kind,
   whose decision it was, what Claude recommended, who it came from and the
-  outcome. A sample of 60 disagreeing units is graded by the owner decision
-  by decision: within a unit, the two readings' decisions are paired by how
-  alike their questions or quotes are; one both found but read differently
-  takes the side that holds it as made, or neither; one only one side found
-  is a decision as stated or isn't; one both read alike needs no grade. The
-  final reading keeps each graded decision from the side picked and leaves
-  out one graded neither or not a decision, and nothing else in its unit. A
-  case check of 120 cases spread across sources and kinds fails at more
-  than 6 wrong: the prompt is fixed and the passes are run again.
+  outcome. As with the voice labels (§3.4), the first pass's reading is the
+  default, the owner's grades correct only what they grade, and the two
+  passes' disagreements show where the prompt is weak:
+  - Within a unit, the two readings' decisions are paired by how alike their
+    questions or quotes are. The disagreement rate is measured decision by
+    decision over every unit both passes read, per compared field, for a
+    decision only one pass found, and per kind. A high rate is fixed in the
+    prompt, then both passes read again the units with a decision of that
+    kind or whose readings differ on that field (`--redo`).
+  - A sample of 60 disagreeing units is graded by the owner decision by
+    decision. Only the owner's decisions count. One both found but read
+    differently takes the side that holds it as made, neither, or not the
+    owner's; one only one side found is the owner's decision as stated, a
+    decision but not the owner's, or not a decision. A decision both read
+    alike needs no grade. The final reading keeps each graded decision from
+    the side picked, leaves out one graded neither, not the owner's or not a
+    decision, and nothing else in its unit. A grade holds only while the two
+    cases it was given against are unchanged.
+  - A case check of 120 cases from the final reading, spread across sources
+    and kinds, fails at more than 6 wrong: the prompt is fixed and the
+    passes read again. A case graded out on the disagreement page leaves the
+    check.
 - Rules 1–3 deviation entries in GSD `SUMMARY.md` files are the executor's
   decisions made alone, never the owner's evidence: each is a case marked
   so, listed in the review session's Decisions tab for the owner to agree

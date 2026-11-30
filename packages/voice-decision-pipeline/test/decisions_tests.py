@@ -121,14 +121,14 @@ check("a unit the passes read differently is a disagreement, naming the field",
 d = decisions.draw_disagreements()
 c = decisions.draw_check()
 check("the disagreement sample and the case check are drawn", d["ids"] and c["ids"], (d, c))
-check("the final reading is the second pass's", all(cs and cs[0]["kind"] in decisions.cfg()["kinds"]
-                                                     for cs in decisions.final().values() if cs))
+check("the final reading is the first pass's", all(decisions.final()[x] == f[x]["decisions"] for x in f))
+check("the case check is drawn from the first pass's reading", c.get("basis") == "first"
+      and all(r.rsplit("#", 1)[1][0] == "f" for r in c["ids"]), c["ids"])
 u = d["ids"][0]
 key = next(it["key"] for it in decisions.items(f[u]["decisions"], s2[u]["decisions"]) if not it["same"])
-legacy = [r for r in c["ids"] if r.rsplit("#", 1)[1].isdigit()]
-decisionsreview.post("/api/decisions/disagree", {"unit": u, "item": key, "pick": "first"})
-check("a decision graded for the first pass takes its reading",
-      decisions.final()[u][0]["kind"] == f[u]["decisions"][0]["kind"])
+decisionsreview.post("/api/decisions/disagree", {"unit": u, "item": key, "pick": "second"})
+check("a decision graded for the second pass takes its reading",
+      decisions.final()[u][0]["kind"] == s2[u]["decisions"][0]["kind"])
 try:
     decisionsreview.post("/api/decisions/disagree", {"unit": u, "item": key, "pick": "yes"})
     refused = False
@@ -162,8 +162,7 @@ fin = decisions.final_tagged()
 check("a check case looked up with the final reading passed in is the same case",
       all(decisions.case(r) == decisions.case(r, fin) for r in c["ids"]))
 check("check ids name cases by tag", all("#s" in r or "#f" in r for r in c["ids"]), c["ids"])
-check("an older check id unit#k names the second pass's case k",
-      decisions.case("x#0", {"x": [("s0", {"q": 1})]}) == {"q": 1})
+check("a check id names its case by tag", decisions.case("x#f0", {"x": [("f0", {"q": 1})]}) == {"q": 1})
 
 
 def case_(q, quote, **kw):
@@ -184,6 +183,8 @@ same = case_("Keep the colleague's review?", "fine by me")
 its = decisions.items([x, same, z], [same, y, w])
 check("a unit's decisions are paired by likeness: read differently, read alike, found by one pass",
       [(i["key"], i["same"]) for i in its] == [("0:1", False), ("1:0", True), ("2:-", False), ("-:2", False)], its)
+check("readings the comparison finds alike are alike decision by decision",
+      all(i["same"] for i in decisions.items([x, same], [same, x])))
 pv = decisions.prompt_version()
 for which, cs in (("first", [x, same, z]), ("second", [same, y, w])):
     with open(decisions.pass_file(which), "a", encoding="utf-8") as fh:
@@ -191,25 +192,50 @@ for which, cs in (("first", [x, same, z]), ("second", [same, y, w])):
 g = state.read_json(decisions.grades_file())
 g["ids"].append("umixed")
 state.write_json(decisions.grades_file(), g)
-check("an ungraded unit's final reading is the second pass's",
-      decisions.final()["umixed"] == [same, y, w])
-decisions.grade("umixed", "0:1", "first")
-decisions.grade("umixed", "2:-", "yes")
-decisions.grade("umixed", "-:2", "no")
+check("an ungraded unit's final reading is the first pass's", decisions.final()["umixed"] == [x, same, z])
+decisions.grade("umixed", "0:1", "second")
+decisions.grade("umixed", "2:-", "notmine")
+decisions.grade("umixed", "-:2", "mine")
 fu = decisions.final_tagged()["umixed"]
-check("graded per decision, the final reading keeps each from the side picked and drops one that isn't",
-      fu == [("s0", same), ("s1", x), ("f2", z)], fu)
-decisions.grade("umixed", "0:1", "neither")
-check("one decision graded Neither drops only that one", decisions.final()["umixed"] == [same, z])
+check("graded per decision: each kept from the side picked, someone else's dropped, one only the second found kept "
+      "as yours", fu == [("f0", y), ("f1", same), ("s2", w)], fu)
+decisions.grade("umixed", "0:1", "notmine")
+check("a decision both list but that isn't yours is dropped, only that one", decisions.final()["umixed"] == [same, w])
+for bad in ("yes", "mine"):
+    try:
+        decisions.grade("umixed", "0:1", bad)
+        refused = False
+    except ValueError:
+        refused = True
+    check(f"{bad} isn't a grade for a decision both list", refused)
 gr = decisions.grades_result()
-check("the grades are counted by pass",
-      gr["neither"] >= 1 and gr["only"]["first"]["yes"] == 1 and gr["only"]["second"]["no"] == 1, gr)
+check("the grades are counted by pass, with someone else's apart",
+      gr["notmine"] >= 1 and gr["only"]["first"]["notmine"] == 1 and gr["only"]["second"]["mine"] == 1, gr)
 try:
     decisions.grade("umixed", "1:0", "first")
     refused = False
 except ValueError:
     refused = True
 check("a decision both read alike can't be graded", refused)
+x2 = {**x, "origin": "dictated"}
+per_u = state.read_json(decisions.grades_file())["items"]["umixed"]
+check("a grade still stands while its cases are unchanged",
+      decisions.unit_grades([x, same, z], [same, y, w], per_u).get("0:1") == "notmine")
+check("a grade given against cases since read again no longer applies",
+      "0:1" not in decisions.unit_grades([x2, same, z], [same, y, w], per_u))
+rt = decisions.rates()
+check("disagreement rates are worked out per field and per kind",
+      rt["fields"]["found"]["differ"] >= 1 and "origin" in rt["fields"] and set(rt["kinds"]) == set(decisions.cfg()["kinds"]), rt)
+hit = decisions.redo_set({"other"}, "pv-test")
+check("a redo by kind chooses the units where either pass gave that kind", "umixed" in hit, hit)
+check("a redo by field chooses the units whose readings differ on it",
+      "umixed" in decisions.redo_set({"found"}, "pv-test2") and "umixed" not in decisions.redo_set({"decided_by"}, "pv-test3"))
+try:
+    decisions.run("first", redo=["nonsense"], log=lambda *a: None)
+    refused = False
+except SystemExit:
+    refused = True
+check("a redo of an unknown name is refused", refused)
 
 # The disagreement page's short view.
 txt = ("[self-01] should we use vitest or jest here\n[Claude] vitest is lighter (Recommended)\n"
@@ -225,18 +251,19 @@ unit = {"source": "transcripts", "project": "", "text": txt}
 v, keys = decisionsreview.disagreement_view("umixed", unit, [x, same, z], [same, y], {"A": "first", "B": "second"},
                                             {"0:1": "first"})
 check("each decision read differently gets its own buttons, posting its key",
-      keys == ["0:1", "2:-"] and "ddg(this,'umixed','0:1','first')" in v and "ddg(this,'umixed','2:-','yes')" in v, v)
+      keys == ["0:1", "2:-"] and "ddg(this,'umixed','0:1','first')" in v and "ddg(this,'umixed','2:-','mine')" in v
+      and "Not your decision" in v and "A decision, not yours" in v, v)
 check("a grade already given shows pressed", "data-v=first aria-pressed=true" in v, v)
 check("a decision both read shows only the fields that differ, side by side",
-      "accepted_recommendation" in v and "own_pick" in v and ">kind<" not in v.split("Only A found")[0], v)
-check("a decision only one side found is shown as that side's alone", "Only A found this decision" in v, v)
+      "accepted_recommendation" in v and "own_pick" in v and ">kind<" not in v.split("Only A lists")[0], v)
+check("a decision only one side found is shown as that side's alone", "Only A lists this decision" in v, v)
 check("decisions both read the same are folded away", "1 decision both sides read the same" in v, v)
 check("the passage marks the quotes and leaves out messages far from them",
       "<mark>go with vitest</mark>" in v and "<mark>also unrelated</mark>" in v and "[self-01] end" in v
       and "should we use vitest" not in v.split("read the same</summary>")[0].split("Where they come from")[1], v)
 v2, _ = decisionsreview.disagreement_view("umixed", unit, [x], [], {"A": "second", "B": "first"}, {})
 check("where one side found no decision, the other's is shown as found by it alone",
-      "B found a decision here; A found none." in v2, v2)
+      "B lists a decision here; A lists none." in v2, v2)
 
 k = decisions.catch_rate()
 check("the catch rate is worked out from the sample", "state" in k and k.get("read", 0) >= 0, k)

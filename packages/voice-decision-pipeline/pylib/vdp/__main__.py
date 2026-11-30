@@ -308,8 +308,11 @@ def cmd_decisions(a):
         return 0
     if a.step == "extract":
         with state.lock():
-            rc = decisions.run("second" if a.second else "first")
-            if not rc and decisions.read_pass("first") and decisions.read_pass("second"):
+            rc = decisions.run("second" if a.second else "first",
+                               redo=[x for x in (a.redo or "").split(",") if x])
+            # The second pass reads last: once it has, the samples are drawn
+            # (kept where they stand, apart from what draw_check redraws).
+            if not rc and a.second and decisions.read_pass("first") and decisions.read_pass("second"):
                 decisions.draw_disagreements(new=a.new_sample)
                 decisions.draw_check(new=a.new_sample)
             return rc
@@ -358,6 +361,8 @@ def main(argv=None):
                                                                     "status"])
     s.add_argument("--second", action="store_true", help="extract: the second model's blind pass")
     s.add_argument("--new-sample", action="store_true", help="extract: draw the disagreement sample and case check afresh")
+    s.add_argument("--redo", help="extract: read again, under the current prompt, the units with a decision of these "
+                                  "kinds, or whose readings differ on these fields (found, kind, origin, ...), or all")
     s.set_defaults(f=cmd_decisions)
     s = sub.add_parser("voice")
     s.add_argument("step", choices=["label", "holdout", "rules", "guide", "drafter", "settings", "validate", "pairs",

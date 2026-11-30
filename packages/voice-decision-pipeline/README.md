@@ -264,20 +264,25 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    same command resumes. Once both have read everything, the sample of 60
    disagreements and the case check of 120 are drawn (`--new-sample` draws
    them afresh).
-4. On the review page: the disagreements, graded decision by decision. Each
-   card shows only what the passes read differently: a decision both found,
-   with the fields they read differently side by side (pick the side that
-   holds it as made, or Neither), or a decision one side alone found (a
-   decision as stated, or not); then the quoted messages with the quotes
-   marked and two messages either side cut to 300 characters. Decisions both
-   read the same are folded away and the whole stretch is a click away. Then
-   the case check: each case with the message its quote comes from (quote
-   marked) and two messages either side cut to 300 characters, the whole
-   stretch a click away; a case graded out on the disagreement page needs no
-   answer. More than 6 wrong fails: the prompt is changed and both passes
-   read again. The final reading is the second pass's, with each
-   graded decision taken from the side you picked and one graded Neither or
-   not a decision left out.
+4. On the review page: the disagreements, graded decision by decision. Only
+   your decisions count. Each card shows only what the passes read
+   differently: a decision both list, with the fields they read differently
+   side by side (A is right, B is right, Neither is right, or Not your
+   decision), or a decision one side alone lists (your decision as stated, a
+   decision not yours, or not a decision); then the quoted messages with the
+   quotes marked and two messages either side cut to 300 characters.
+   Decisions both read the same are folded away and the whole stretch is a
+   click away. Then the case check: each case with the message its quote
+   comes from (quote marked) and two messages either side cut to 300
+   characters, the whole stretch a click away; a case graded out on the
+   disagreement page needs no answer. More than 6 wrong fails: the prompt is
+   changed and both passes read again. The final reading is the first
+   pass's, with each graded decision taken from the side you picked and one
+   graded Neither, not yours or not a decision left out. Decision extraction
+   (`/decisions`) lists where the passes disagree, most to least, per field
+   and per kind: fix the prompt where a rate is high, then
+   `decisions extract --redo <names>` and `decisions extract --second --redo
+   <names>` read those units again.
 5. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it
    is 95% sure at least 95% of decisions are caught, and fails once it is
    95% sure fewer are. In between, `decisions sample-more` adds another 10%
