@@ -277,8 +277,11 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    decision as stated, or not); then the quoted messages with the quotes
    marked and two messages either side cut to 300 characters. Decisions both
    read the same are folded away and the whole stretch is a click away. Then
-   the case check (more than 6 wrong fails: the prompt is changed and both
-   passes read again). The final reading is the second pass's, with each
+   the case check: each case with the message its quote comes from (quote
+   marked) and two messages either side cut to 300 characters, the whole
+   stretch a click away; a case graded out on the disagreement page needs no
+   answer. More than 6 wrong fails: the prompt is changed and both passes
+   read again. The final reading is the second pass's, with each
    graded decision taken from the side you picked and one graded Neither or
    not a decision left out.
 5. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it
