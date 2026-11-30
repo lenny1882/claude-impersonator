@@ -592,10 +592,11 @@ def check_result():
             "done": done, "passed": done and wrong <= CHECK_MAX_WRONG, "failed": wrong > CHECK_MAX_WRONG}
 
 
-def case(ref):
-    """The final case a check id (unit#k) names, with its unit."""
+def case(ref, fin=None):
+    """The final case a check id (unit#k) names; fin is final(), passed in
+    when many are looked up at once."""
     u, k = ref.rsplit("#", 1)
-    cs = final().get(u) or []
+    cs = (final() if fin is None else fin).get(u) or []
     return cs[int(k)] if int(k) < len(cs) else None
 
 

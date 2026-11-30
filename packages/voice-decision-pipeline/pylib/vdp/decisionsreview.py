@@ -10,8 +10,10 @@ Every answer is written to the state as it is given. Text shown is the
 anonymised copy, the same text that was sent.
 """
 
+import difflib
 import hashlib
 import html
+import re
 
 from . import decisions, state
 from .voicereview import JS
@@ -78,6 +80,171 @@ def unit_block(u):
             f"what the passes read</summary><pre>{E(u['text'])}</pre></details>")
 
 
+# A message in a unit's text starts on a line with a speaker tag ("[self-01] ",
+# "[Claude] ", "[Claude asked] ", "[colleague-07] ") or a GSD record's head;
+# [code], [url] and [email] are stand-ins, not speakers.
+SPEAKER = re.compile(r"^\[(?!code\]|url\]|email\])[^\]\n]{1,60}\] ?", re.M)
+AROUND = 2  # messages shown either side of a quoted one
+CONTEXT_CHARS = 300  # a message shown only as context is cut to this
+PAIR_AT = 0.5  # how alike two cases' questions or quotes are to count as the same decision
+
+
+def messages(text):
+    """A unit's text split into its messages, in order."""
+    starts = [m.start() for m in SPEAKER.finditer(text or "")]
+    if not starts or starts[0] != 0:
+        starts = [0] + starts
+    return [m for m in (text[a:b].strip("\n") for a, b in zip(starts, starts[1:] + [len(text)])) if m.strip()]
+
+
+def _norm(t):
+    return " ".join((t or "").lower().split())
+
+
+def _words(t):
+    return set(re.findall(r"\w+", (t or "").lower()))
+
+
+def quote_at(msgs, quote):
+    """The index of the message a case's quote comes from: the message
+    holding it word for word, else the one sharing at least half its words;
+    None where neither."""
+    q = _norm(quote)
+    if not q:
+        return None
+    for i, m in enumerate(msgs):
+        if q in _norm(m):
+            return i
+    qw = _words(q)
+    best = max(range(len(msgs)), key=lambda i: len(qw & _words(msgs[i])), default=None)
+    if best is not None and qw and len(qw & _words(msgs[best])) * 2 >= len(qw):
+        return best
+    return None
+
+
+def _marked(msg, quotes):
+    """A message, escaped, with any quote found in it word for word marked."""
+    low = msg.lower()
+    spans = []
+    for q in quotes:
+        q = (q or "").strip()
+        k = low.find(q.lower()) if q else -1
+        if k >= 0:
+            spans.append((k, k + len(q)))
+    out, at = [], 0
+    for a, b in sorted(spans):
+        if a < at:
+            continue
+        out += [E(msg[at:a]), f"<mark>{E(msg[a:b])}</mark>"]
+        at = b
+    return "".join(out) + E(msg[at:])
+
+
+def passage(u, quotes):
+    """The quoted messages of a unit and AROUND messages either side, gaps
+    shown as …; a note where no quote is found."""
+    if not u:
+        return ""
+    msgs = messages(u["text"])
+    hits = {i for i in (quote_at(msgs, q) for q in quotes) if i is not None}
+    if not hits:
+        return "<p class=meta>(the quote isn't in the stretch; open the whole stretch below)</p>"
+    keep = sorted({j for i in hits for j in range(max(0, i - AROUND), min(len(msgs), i + AROUND + 1))})
+    parts, prev = [], -1
+    for i in keep:
+        if i != prev + 1:
+            parts.append("…")
+        m = msgs[i]
+        parts.append(_marked(m, quotes) if i in hits else
+                     E(m if len(m) <= CONTEXT_CHARS else m[:CONTEXT_CHARS].rstrip() + " …"))
+        prev = i
+    if prev != len(msgs) - 1:
+        parts.append("…")
+    return "<pre>" + "\n\n".join(parts) + "</pre>"
+
+
+def _sim(a, b):
+    r = difflib.SequenceMatcher(None, _norm(a.get("question")), _norm(b.get("question"))).ratio()
+    if a.get("quote") and b.get("quote"):
+        r = max(r, difflib.SequenceMatcher(None, _norm(a["quote"]), _norm(b["quote"])).ratio())
+    return r
+
+
+def pair(a, b):
+    """Two readings' cases paired as the same decision, most alike first:
+    ([(i, j)], [unpaired i], [unpaired j])."""
+    cand = sorted(((_sim(x, y), i, j) for i, x in enumerate(a) for j, y in enumerate(b)), reverse=True)
+    ui, uj, pairs = set(), set(), []
+    for s, i, j in cand:
+        if s < PAIR_AT:
+            break
+        if i not in ui and j not in uj:
+            ui.add(i)
+            uj.add(j)
+            pairs.append((i, j))
+    return sorted(pairs), [i for i in range(len(a)) if i not in ui], [j for j in range(len(b)) if j not in uj]
+
+
+FIELD_SHOWN = {"kind": "kind", "origin": "origin", "ending": "ending", "decided_by": "whose call",
+               "outcome": "outcome", "recommended": "Claude recommended at the end"}
+
+
+def _value(c, k):
+    if k == "decided_by":
+        return c["decided_by"] + (f" ({c['from']})" if c.get("from") else "")
+    if k == "outcome":
+        return c["outcome"] + (f": {c['outcome_ref']}" if c.get("outcome_ref") else "")
+    if k == "recommended":
+        return c.get("recommended_last") or "(nothing)"
+    return c.get(k) or ""
+
+
+def diff_item(x, y):
+    """One decision both sides found but read differently: the question, the
+    fields that differ side by side, the choice for context, and the passage."""
+    sx, sy = decisions.short(x), decisions.short(y)
+    rows = [("choice", x.get("choice") or "", y.get("choice") or "")] + [
+        (FIELD_SHOWN[k], _value(x, k), _value(y, k)) for k in decisions.COMPARED if sx[k] != sy[k]]
+    q = E(x["question"]) + ("" if _norm(x["question"]) == _norm(y["question"])
+                            else f"<br><span class=meta>B asks it as: {E(y['question'])}</span>")
+    return (f"<div class=item><p><b>{q}</b></p><table><tr><td></td><td class=meta>A</td><td class=meta>B</td></tr>"
+            + "".join(f"<tr><td class=meta>{E(k)}</td><td>{E(a)}</td><td>{E(b)}</td></tr>" for k, a, b in rows)
+            + "</table></div>")
+
+
+def only_item(side, c, other_empty):
+    other = "B" if side == "A" else "A"
+    head = (f"{side} found a decision here; {other} found none." if other_empty else
+            f"Only {side} found this decision: is it one, read as stated?")
+    return f"<div class=item><p><b>{E(head)}</b></p>{case_block({**c, 'quote': ''})}</div>"
+
+
+def disagreement_view(u, a, b):
+    """The short view of one disagreement (A's cases, B's cases): only what
+    differs, then one passage holding every quote; decisions both sides
+    read the same are folded away."""
+    pairs, oa, ob = pair(a, b)
+    differ = [(i, j) for i, j in pairs if decisions.short(a[i]) != decisions.short(b[j])]
+    if not differ and not oa and not ob:
+        # The comparison pairs equal counts by kind and question; where the
+        # likeness pairing finds nothing, show its pairing instead.
+        ia = sorted(range(len(a)), key=lambda i: decisions._key(a[i]))
+        ib = sorted(range(len(b)), key=lambda j: decisions._key(b[j]))
+        pairs = list(zip(ia, ib))
+        differ = [(i, j) for i, j in pairs if decisions.short(a[i]) != decisions.short(b[j])]
+    same = [(i, j) for i, j in pairs if (i, j) not in differ]
+    items = [diff_item(a[i], b[j]) for i, j in differ]
+    items += [only_item("A", a[i], not b) for i in oa]
+    items += [only_item("B", b[j], not a) for j in ob]
+    quotes = [a[i].get("quote") for i, _ in differ] + [b[j].get("quote") for _, j in differ]
+    quotes += [a[i].get("quote") for i in oa] + [b[j].get("quote") for j in ob]
+    out = "".join(items) + "<p class=meta>Where they come from (quotes marked):</p>" + passage(u, quotes)
+    if same:
+        out += (f"<details><summary class=meta>{len(same)} decision{'s' if len(same) != 1 else ''} both sides "
+                "read the same</summary>" + "".join(case_block(a[i]) for i, _ in same) + "</details>")
+    return out
+
+
 def decisions_page():
     st = decisions.status()
     c = st["check"]
@@ -102,9 +269,10 @@ def decisions_check_page():
     if not d.get("ids"):
         return _page("Case check", "<p>Not drawn yet: it is drawn once both passes have read every unit.</p>")
     us = decisions.saved_units()
+    fin = decisions.final()
     cards = []
     for ref in d["ids"]:
-        cs = decisions.case(ref)
+        cs = decisions.case(ref, fin)
         u = us.get(ref.rsplit("#", 1)[0])
         v = d["answers"].get(ref)
         cards.append(f"<div class=card data-aud='{E((u or {}).get('source', ''))}' data-need='v' data-have='{'v' if v else ''}'>"
@@ -135,12 +303,10 @@ def decisions_disagree_page():
     for u in d["ids"]:
         pick = (d["answers"].get(u) or {}).get("pick")
         sides = {"A": "first", "B": "second"} if int(hashlib.sha1(u.encode()).hexdigest(), 16) % 2 else {"A": "second", "B": "first"}
-        cols = "".join(f"<div style='flex:1'><div class=meta>{side}</div>"
-                       + ("".join(case_block(c) for c in (f if p == "first" else s).get(u, {}).get("decisions", []))
-                          or "<p class=meta>no decision</p>") + "</div>" for side, p in sides.items())
+        a, b = ((f if sides[k] == "first" else s).get(u, {}).get("decisions", []) for k in ("A", "B"))
         cards.append(f"<div class=card data-aud='{E((us.get(u) or {}).get('source', ''))}' data-need='v' data-have='{'v' if pick else ''}'>"
                      f"<div class=meta>they differ on: {E(', '.join((by.get(u) or {}).get('fields', [])))}</div>"
-                     f"{unit_block(us.get(u))}<div class=row>{cols}</div><div class=row>"
+                     f"{disagreement_view(us.get(u), a, b)}{unit_block(us.get(u))}<div class=row>"
                      + "".join(f"<button class=v data-v={p} aria-pressed={'true' if pick == p else 'false'} "
                                f"onclick=\"ddg(this,'{u}','{p}')\">{lab}</button>"
                                for p, lab in ((sides["A"], "A is right"), (sides["B"], "B is right"), ("neither", "Neither")))
@@ -148,7 +314,11 @@ def decisions_disagree_page():
     return _page("Disagreements", f"""<script>function ddg(el,unit,p){{vpost('/api/decisions/disagree',{{unit,pick:p}}).then(()=>{{
 const c=el.closest('.card');for(const b of c.querySelectorAll('button.v'))b.setAttribute('aria-pressed',b.dataset.v===p?'true':'false');vhave(c,'v')}})}}</script>
 <p>Round {d['round']}: {sum(1 for x in d['ids'] if x in d['answers'])} of {len(d['ids'])} graded. The two passes
-read the same stretch and gave different short answers. Pick the side that holds the decisions as made,
+read the same stretch and gave different short answers. Each card shows only what differs: a decision
+both found, with the fields they read differently side by side, or a decision only one side found; under
+them, the quoted messages with each quote marked, and {AROUND} messages either side cut to {CONTEXT_CHARS}
+characters. Decisions both read the same are
+folded away, and the whole stretch is one click down. Pick the side that holds the decisions as made,
 or Neither: a unit graded Neither is left out until it is read again. Which model is which side is
 drawn per unit.</p>
 {source_nav()}
