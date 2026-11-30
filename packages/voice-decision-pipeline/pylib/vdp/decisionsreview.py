@@ -190,8 +190,8 @@ def diff_item(x, y):
 
 def only_item(side, c, other_empty):
     other = "B" if side == "A" else "A"
-    head = (f"{side} found a decision here; {other} found none." if other_empty else
-            f"Only {side} found this decision: is it one, read as stated?")
+    head = (f"{side} lists a decision here; {other} lists none." if other_empty else
+            f"Only {side} lists this decision.")
     return f"<p><b>{E(head)}</b></p>{case_block({**c, 'quote': ''})}"
 
 
@@ -200,24 +200,26 @@ def disagreement_view(unit, u, fc, sc, sides, grades):
     differently, with its own buttons, then one passage holding every quote;
     decisions both read the same are folded away. fc and sc are the first
     and second pass's cases, sides which pass is A and which B, grades this
-    unit's {key: pick}. Returns (html, keys to grade)."""
+    unit's standing {key: pick}. Returns (html, keys to grade)."""
     side_of = {m: k for k, m in sides.items()}
     out, keys, quotes, same = [], [], [], []
     for it in decisions.items(fc, sc):
         x = fc[it["first"]] if it["first"] is not None else None
         y = sc[it["second"]] if it["second"] is not None else None
         if it["same"]:
-            same.append(y)
+            same.append(x)
             continue
         if x is not None and y is not None:
             a, b = (x, y) if sides["A"] == "first" else (y, x)
             body = diff_item(a, b)
-            picks = ((sides["A"], "A is right"), (sides["B"], "B is right"), ("neither", "Neither"))
+            picks = ((sides["A"], "A is right"), (sides["B"], "B is right"), ("neither", "Neither is right"),
+                     ("notmine", "Not your decision"))
             quotes += [x.get("quote"), y.get("quote")]
         else:
             c, m = (x, "first") if x is not None else (y, "second")
             body = only_item(side_of[m], c, not (sc if m == "first" else fc))
-            picks = (("yes", "A decision as stated"), ("no", "Not a decision as stated"))
+            picks = (("mine", "Your decision as stated"), ("notmine", "A decision, not yours"),
+                     ("no", "Not a decision"))
             quotes.append(c.get("quote"))
         p = grades.get(it["key"])
         keys.append(it["key"])
@@ -232,6 +234,26 @@ def disagreement_view(unit, u, fc, sc, sides, grades):
     return html_, keys
 
 
+def rates_block(rt):
+    """The disagreement rates, most to least (PLAN §4.9, as the voice labels'
+    per purpose): a high one is where the prompt is weak; fixing it is a
+    prompt change, then `decisions extract --redo <name>` and `--second
+    --redo <name>`."""
+    if not rt:
+        return ""
+    def rows(d, label):
+        return "".join(f"<tr><td>{E(label(k))}</td><td>{v['differ']} of {v['decisions']}</td>"
+                       f"<td>{v['rate'] * 100:.1f}%</td></tr>"
+                       for k, v in sorted(d.items(), key=lambda kv: -kv[1]["rate"]))
+    fl = {"found": "listed by one pass only", "recommended": "Claude recommended at the end"}
+    return ("<h2>Where the two passes disagree</h2><p class=meta>Over every unit both read, decision by "
+            "decision, most to least. A high rate is where the prompt is weak: fix the prompt, then read "
+            "those units again with <code>decisions extract --redo &lt;name&gt;</code> and the same with "
+            "<code>--second</code>.</p><table>" + rows(rt["fields"], lambda k: fl.get(k, k)) + "</table>"
+            "<p class=meta>By kind (a decision counts for a kind either pass gave it):</p><table>"
+            + rows(rt["kinds"], lambda k: k) + "</table>")
+
+
 def decisions_page():
     st = decisions.status()
     c = st["check"]
@@ -240,10 +262,11 @@ def decisions_page():
 <p><a href='/decisions/prompt'>Prompt</a> {st['prompt']}: {'approved' if st['approved'] else '<b>not approved</b>'}.</p>
 <p>Read by the first pass: {st['first']} units; by the second: {st['second']}.
 Disagreements: {st['disagreements'] if st['disagreements'] is not None else '—'}.</p>
-<p>Graded: {st['grades']['graded']} of {st['grades']['total']} decisions in the sample. Read differently by both:
-first pass right {st['grades']['first']}, second pass right {st['grades']['second']}, neither {st['grades']['neither']}.
-Found by one pass only: the first's {st['grades']['only']['first']['yes']} decisions, {st['grades']['only']['first']['no']} not;
-the second's {st['grades']['only']['second']['yes']} decisions, {st['grades']['only']['second']['no']} not.</p>
+<p>Graded: {st['grades']['graded']} of {st['grades']['total']} decisions in the sample. Listed by both, read
+differently: first pass right {st['grades']['first']}, second pass right {st['grades']['second']}, neither
+{st['grades']['neither']}, not your decision {st['grades']['notmine']}. Listed by one pass only:
+""" + "; ".join(f"the {w} pass's {o['mine']} yours, {o['notmine']} someone else's, {o['no']} not decisions"
+                for w, o in st["grades"]["only"].items()) + """.</p>""" + rates_block(st["rates"]) + f"""
 <p><a href='/decisions/disagree'>Disagreements to grade</a> ·
 <a href='/decisions/check'>Case check</a>: """ + (
         "not drawn yet: it is drawn once both passes have read every unit." if not c.get("drawn") else
@@ -298,30 +321,31 @@ def decisions_disagree_page():
         return _page("Disagreements", "<p>Not drawn yet: it is drawn once both passes have read every unit.</p>")
     f, s = decisions.read_pass("first"), decisions.read_pass("second")
     us = decisions.saved_units()
-    by = {x["unit"]: x for x in decisions.disagreements()}
     per = d.get("items", {})
     cards = []
     for u in d["ids"]:
         sides = {"A": "first", "B": "second"} if int(hashlib.sha1(u.encode()).hexdigest(), 16) % 2 else {"A": "second", "B": "first"}
-        g = per.get(u) or {}
-        view, keys = disagreement_view(u, us.get(u), (f.get(u) or {}).get("decisions", []),
-                                       (s.get(u) or {}).get("decisions", []), sides, g)
+        fc, sc = (f.get(u) or {}).get("decisions", []), (s.get(u) or {}).get("decisions", [])
+        g = decisions.unit_grades(fc, sc, per.get(u))
+        view, keys = disagreement_view(u, us.get(u), fc, sc, sides, g)
         cards.append(f"<div class=card data-aud='{E((us.get(u) or {}).get('source', ''))}' data-need='{' '.join(keys)}' "
                      f"data-have='{' '.join(k for k in keys if k in g)}'>"
-                     f"<div class=meta>they differ on: {E(', '.join((by.get(u) or {}).get('fields', [])))}</div>"
+                     f"<div class=meta>they differ on: {E(', '.join(dict.fromkeys(FIELD_SHOWN.get(k, 'listed by one only') for k in decisions.item_fields(fc, sc))))}</div>"
                      f"{view}{unit_block(us.get(u))}</div>")
     r = decisions.grades_result()
     return _page("Disagreements", f"""<script>function ddg(el,unit,item,p){{vpost('/api/decisions/disagree',{{unit,item,pick:p}}).then(()=>{{
 const it=el.closest('.item');for(const b of it.querySelectorAll('button.v'))b.setAttribute('aria-pressed',b.dataset.v===p?'true':'false');
 vhave(el.closest('.card'),item)}})}}</script>
-<p>Round {d['round']}: {r['graded']} of {r['total']} decisions graded, in {len(d['ids'])} units. The two passes
-read the same stretch and gave different short answers. Each decision they read differently is graded on
-its own: one both found, with the fields they read differently side by side (pick the side that holds it
-as made, or Neither), or one only one side found (is it a decision, as stated?). Under them, the quoted
-messages with each quote marked, and {AROUND} messages either side cut to {CONTEXT_CHARS} characters.
-Decisions both read the same are folded away, and the whole stretch is one click down. The final reading
-keeps each decision from the side picked and leaves out one graded Neither or not a decision; the rest of
-the unit stays. Which model is which side is drawn per unit.</p>
+<p>Round {d['round']}: {r['graded']} of {r['total']} decisions graded, in {len(d['ids'])} units. Only your
+decisions count: ones you made, accepted, asked for, turned down, delegated or passed on. Someone else's
+decision counts only where your messages act on it or pass it on. The two models read the same stretch
+and listed different decisions; each one they differ on is graded on its own. One both list but read
+differently shows the fields they differ on side by side: pick the side that holds it as made, Neither if
+both are wrong, or Not your decision. One only one side lists: your decision as stated, a decision that
+isn't yours, or not a decision. Under them, the quoted messages with each quote marked, and {AROUND}
+messages either side cut to {CONTEXT_CHARS} characters; decisions both read the same are folded away, and
+the whole stretch is one click down. Your grades change only the decisions you grade; the rest of the
+unit stays as the first model read it. Which model is which side is drawn per unit.</p>
 {source_nav()}
 {''.join(cards)}""")
 

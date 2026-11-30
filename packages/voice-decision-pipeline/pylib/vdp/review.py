@@ -786,6 +786,17 @@ def serve(port=8765, open_browser=True):
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"  ok    review page at {url} (Ctrl-C to stop)", flush=True)
+
+    def warm():
+        # The decision extraction page's disagreement rates take seconds to
+        # work out; working them out now keeps its first load quick.
+        try:
+            from . import decisions
+            if decisions.read_pass("first") and decisions.read_pass("second"):
+                decisions.rates()
+        except Exception as e:  # the page works them out itself then
+            print(f"  note  disagreement rates not worked out ahead: {e}", flush=True)
+    threading.Thread(target=warm, daemon=True).start()
     if open_browser and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
