@@ -82,12 +82,6 @@ Reads this package's line in `versions.txt`, so pre-releases, and releases of
 the other packages in the repo, are never offered. Works from a downloaded
 tarball as well as a clone — no git needed.
 
-A change not yet released can be used on the installed venv and state by
-pointing `VDP_PYLIB` at a checkout's Python code:
-
-    VDP_PYLIB=<checkout>/packages/voice-decision-pipeline/pylib \
-      <checkout>/packages/voice-decision-pipeline/bin/voice-decision-pipeline review
-
 ## Uninstall
 
     ./uninstall.sh                 ask before editing settings.json
