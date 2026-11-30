@@ -265,7 +265,12 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    disagreements and the case check of 120 are drawn (`--new-sample` draws
    them afresh).
 4. On the review page: the disagreements (pick the side that holds the
-   decisions as made, or Neither) and the case check (more than 6 wrong
+   decisions as made, or Neither; each card shows only what differs: a
+   decision both sides found with the fields they read differently side by
+   side, or a decision one side alone found, then the quoted messages with
+   the quotes marked and two messages either side cut to 300 characters;
+   decisions both read the same are folded away and the whole stretch is a
+   click away) and the case check (more than 6 wrong
    fails: the prompt is changed and both passes read again). The final
    reading is the second pass's, or the side you picked.
 5. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it

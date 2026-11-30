@@ -136,6 +136,43 @@ check("a case check with nothing wrong passes", r["done"] and r["passed"], r)
 for pg in ("/decisions", "/decisions/check", "/decisions/disagree"):
     html = decisionsreview.get(pg)
     check(f"page {pg} renders", html and "Traceback" not in html)
+fin = decisions.final()
+check("a check case looked up with the final reading passed in is the same case",
+      all(decisions.case(r) == decisions.case(r, fin) for r in c["ids"]))
+
+# The disagreement page's short view.
+txt = ("[self-01] should we use vitest or jest here\n[Claude] vitest is lighter (Recommended)\n"
+       "[code] block\n[colleague-07] fine by me\n[self-01] go with vitest\n[Claude] done\n"
+       "[Claude] next thing\n[self-01] unrelated chat\n[self-01] also unrelated\n[Claude] ok\n[self-01] end")
+ms = decisionsreview.messages(txt)
+check("a unit's text splits into messages at speaker tags, not at [code]",
+      len(ms) == 10 and ms[1].startswith("[Claude] vitest") and "[code] block" in ms[1], ms)
+check("a quote is found in its message word for word, or by most shared words",
+      decisionsreview.quote_at(ms, "go with vitest") == 3 and decisionsreview.quote_at(ms, "Go with Vitest, ok") == 3
+      and decisionsreview.quote_at(ms, "nothing like it") is None)
+def case_(q, quote, **kw):
+    base = {"question": q, "options_offered": ["vitest", "jest"], "options_added": [], "recommended_first": "",
+            "recommended_last": "vitest", "ending": "option", "choice": "vitest", "origin": "own_pick",
+            "decided_by": "owner", "from": "", "reason": "", "reason_inferred": False, "kind": "test-approach",
+            "outcome": "kept", "outcome_ref": "", "quote": quote}
+    return {**base, **kw}
+unit = {"source": "transcripts", "project": "", "text": txt}
+x = case_("Which test runner?", "go with vitest")
+y = case_("Which test runner to use?", "go with vitest", origin="accepted_recommendation")
+z = case_("Lint before commit?", "also unrelated")
+same = case_("Keep the colleague's review?", "fine by me")
+v = decisionsreview.disagreement_view(unit, [x, same, z], [same, y])
+check("a decision both read shows only the fields that differ, side by side",
+      "accepted_recommendation" in v and "own_pick" in v and ">kind<" not in v.split("Only A found")[0], v)
+check("a decision only one side found is shown as that side's alone", "Only A found this decision" in v, v)
+check("decisions both read the same are folded away", "1 decision both sides read the same" in v, v)
+check("the passage marks the quotes and leaves out messages far from them",
+      "<mark>go with vitest</mark>" in v and "<mark>also unrelated</mark>" in v and "[self-01] end" in v
+      and "should we use vitest" not in v.split("read the same</summary>")[0].split("Where they come from")[1], v)
+v2 = decisionsreview.disagreement_view(unit, [x], [])
+check("where one side found no decision, the other's is shown as found by it alone",
+      "A found a decision here; B found none." in v2, v2)
+
 k = decisions.catch_rate()
 check("the catch rate is worked out from the sample", "state" in k and k.get("read", 0) >= 0, k)
 decisions.sample_more(log=lambda *a: None)

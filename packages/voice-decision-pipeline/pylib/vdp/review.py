@@ -654,7 +654,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
-        self.wfile.write(b)
+        try:
+            self.wfile.write(b)
+        except (BrokenPipeError, ConnectionResetError):
+            # The browser left the page (a click away, a reload) before it
+            # was sent; nothing is lost.
+            pass
 
     def log_message(self, fmt, *args):
         print("  http  " + fmt % args, flush=True)
