@@ -864,9 +864,15 @@ plan text lives and which event marks it final:
 - Extraction is two blind passes, Sonnet 5.5 then Opus 5.5, compared on the
   short answers: whether the item holds a decision, the choice, the kind,
   whose decision it was, what Claude recommended, who it came from and the
-  outcome. A sample of 60 disagreements is graded by the owner, and a case
-  check of 120 cases spread across sources and kinds fails at more than 6
-  wrong: the prompt is fixed and the passes are run again.
+  outcome. A sample of 60 disagreeing units is graded by the owner decision
+  by decision: within a unit, the two readings' decisions are paired by how
+  alike their questions or quotes are; one both found but read differently
+  takes the side that holds it as made, or neither; one only one side found
+  is a decision as stated or isn't; one both read alike needs no grade. The
+  final reading keeps each graded decision from the side picked and leaves
+  out one graded neither or not a decision, and nothing else in its unit. A
+  case check of 120 cases spread across sources and kinds fails at more
+  than 6 wrong: the prompt is fixed and the passes are run again.
 - Rules 1–3 deviation entries in GSD `SUMMARY.md` files are the executor's
   decisions made alone, never the owner's evidence: each is a case marked
   so, listed in the review session's Decisions tab for the owner to agree

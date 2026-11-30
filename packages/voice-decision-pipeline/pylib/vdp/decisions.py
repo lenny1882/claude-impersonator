@@ -26,6 +26,7 @@ has approved this prompt, the kinds' definitions and the case fields on the
 review page (prompt_version, approved()).
 """
 
+import difflib
 import hashlib
 import json
 import random
@@ -536,18 +537,147 @@ def draw_disagreements(new=False):
     return d
 
 
-def final():
-    """{unit id: [case]}: the second pass's reading, or the one the owner
-    picked for a graded disagreement; a unit graded "neither" is left out
-    until it is read again."""
+PAIR_AT = 0.45  # how alike two cases' questions or quotes are to count as the same decision
+
+
+def _norm(t):
+    return " ".join((t or "").lower().split())
+
+
+def _sim(a, b):
+    r = difflib.SequenceMatcher(None, _norm(a.get("question")), _norm(b.get("question"))).ratio()
+    if a.get("quote") and b.get("quote"):
+        r = max(r, difflib.SequenceMatcher(None, _norm(a["quote"]), _norm(b["quote"])).ratio())
+    return r
+
+
+def pair(a, b):
+    """Two readings' cases paired as the same decision, most alike first:
+    ([(i, j)], [unpaired i], [unpaired j])."""
+    cand = sorted(((_sim(x, y), i, j) for i, x in enumerate(a) for j, y in enumerate(b)),
+                  key=lambda t: (-t[0], t[1], t[2]))
+    ui, uj, pairs = set(), set(), []
+    for s, i, j in cand:
+        if s < PAIR_AT:
+            break
+        if i not in ui and j not in uj:
+            ui.add(i)
+            uj.add(j)
+            pairs.append((i, j))
+    return sorted(pairs), [i for i in range(len(a)) if i not in ui], [j for j in range(len(b)) if j not in uj]
+
+
+def items(fc, sc):
+    """The decisions in one unit's two readings (first pass's cases, second
+    pass's), each graded on its own: [{key, first, second, same}], first and
+    second the case's index in that reading or None where only the other
+    found it; same where both read it alike. Pairs are found by how alike
+    the questions or quotes are; where that finds no difference, by the
+    comparison's own pairing (kind, then question)."""
+    pairs, of, os_ = pair(fc, sc)
+    if all(short(fc[i]) == short(sc[j]) for i, j in pairs) and not of and not os_:
+        ia = sorted(range(len(fc)), key=lambda i: _key(fc[i]))
+        ib = sorted(range(len(sc)), key=lambda j: _key(sc[j]))
+        pairs = sorted(zip(ia, ib))
+    out = [{"key": f"{i}:{j}", "first": i, "second": j, "same": short(fc[i]) == short(sc[j])} for i, j in pairs]
+    out += [{"key": f"{i}:-", "first": i, "second": None, "same": False} for i in of]
+    out += [{"key": f"-:{j}", "first": None, "second": j, "same": False} for j in os_]
+    return out
+
+
+# What an item can be graded: a decision both found, read differently, takes
+# the side that holds it (or neither); one only one side found is a decision
+# as stated or isn't.
+PAIR_PICKS = ("first", "second", "neither")
+ONE_PICKS = ("yes", "no")
+
+
+def final_tagged():
+    """{unit id: [(tag, case)]}: the second pass's reading, with the owner's
+    grades applied. A unit graded decision by decision keeps each decision
+    from the side picked, drops one graded neither or not a decision, and
+    keeps the second pass's reading of one not yet graded. The tag names the
+    case stably (s<j> for the second pass's case j or the first pass's case
+    paired with it, f<i> for one only the first pass found), so grading one
+    decision never moves another's check id. An older whole-unit grade
+    still applies where a unit has no decision grades."""
     f, s = read_pass("first"), read_pass("second")
-    g = (state.read_json(grades_file(), None) or {}).get("answers", {})
+    g = state.read_json(grades_file(), None) or {}
+    whole, per = g.get("answers", {}), g.get("items", {})
     out = {}
     for u, r in s.items():
-        pick = (g.get(u) or {}).get("pick")
+        sc = r["decisions"]
+        fc = (f.get(u) or {}).get("decisions")
+        if u in per and fc is not None:
+            v, kept = per[u], []
+            for it in sorted(items(fc, sc), key=lambda x: (x["second"] is None, x["second"] or 0, x["first"] or 0)):
+                i, j, p = it["first"], it["second"], v.get(it["key"])
+                if i is not None and j is not None:
+                    if it["same"] or p in (None, "second"):
+                        kept.append((f"s{j}", sc[j]))
+                    elif p == "first":
+                        kept.append((f"s{j}", fc[i]))
+                elif j is not None:
+                    if p != "no":
+                        kept.append((f"s{j}", sc[j]))
+                elif p == "yes":
+                    kept.append((f"f{i}", fc[i]))
+            out[u] = kept
+            continue
+        pick = (whole.get(u) or {}).get("pick")
         if pick == "neither":
             continue
-        out[u] = (f.get(u) or r)["decisions"] if pick == "first" else r["decisions"]
+        if pick == "first" and fc is not None:
+            out[u] = [(f"f{i}", c) for i, c in enumerate(fc)]
+        else:
+            out[u] = [(f"s{j}", c) for j, c in enumerate(sc)]
+    return out
+
+
+def final():
+    """{unit id: [case]}: the final reading (final_tagged without the tags)."""
+    return {u: [c for _, c in cs] for u, cs in final_tagged().items()}
+
+
+def grade(unit, key, pick):
+    """Record the owner's grade for one decision of a sampled disagreement."""
+    d = state.read_json(grades_file(), None) or {}
+    if unit not in d.get("ids", []):
+        raise ValueError("not in the disagreement sample")
+    f, s = read_pass("first").get(unit), read_pass("second").get(unit)
+    it = next((x for x in items((f or {}).get("decisions", []), (s or {}).get("decisions", []))
+               if x["key"] == key and not x["same"]), None)
+    if not it:
+        raise ValueError("no such decision in that unit; reload the page")
+    if pick not in (PAIR_PICKS if it["first"] is not None and it["second"] is not None else ONE_PICKS):
+        raise ValueError(f"{pick} isn't a grade for that decision")
+    d.setdefault("items", {}).setdefault(unit, {})[key] = pick
+    state.write_json(grades_file(), d)
+
+
+def grades_result():
+    """How the graded decisions went, by model: {total, graded, first, second,
+    neither, only: {first: {yes, no}, second: {yes, no}}}."""
+    d = state.read_json(grades_file(), None) or {}
+    f, s = read_pass("first"), read_pass("second")
+    per = d.get("items", {})
+    out = {"total": 0, "graded": 0, "first": 0, "second": 0, "neither": 0,
+           "only": {"first": {"yes": 0, "no": 0}, "second": {"yes": 0, "no": 0}}}
+    for u in d.get("ids", []):
+        if u not in f or u not in s:
+            continue
+        for it in items(f[u]["decisions"], s[u]["decisions"]):
+            if it["same"]:
+                continue
+            out["total"] += 1
+            p = (per.get(u) or {}).get(it["key"])
+            if not p:
+                continue
+            out["graded"] += 1
+            if p in PAIR_PICKS:
+                out[p] += 1
+            else:
+                out["only"]["first" if it["first"] is not None else "second"][p] += 1
     return out
 
 
@@ -560,12 +690,12 @@ def draw_check(new=False):
     cur = state.read_json(check_file(), None)
     if cur and not new and cur.get("prompt") == prompt_version():
         return cur
-    fin = final()
+    fin = final_tagged()
     src = {u: r["source"] for u, r in read_pass("second").items()}
     cells = defaultdict(list)
     for u, cs in fin.items():
-        for k, cs_ in enumerate(cs):
-            cells[(src.get(u), cs_["kind"])].append(f"{u}#{k}")
+        for tag, cs_ in cs:
+            cells[(src.get(u), cs_["kind"])].append(f"{u}#{tag}")
     rnd = random.Random(f"decisions-check-{(cur or {}).get('round', 0) + 1}")
     for v in cells.values():
         v.sort()
@@ -593,11 +723,12 @@ def check_result():
 
 
 def case(ref, fin=None):
-    """The final case a check id (unit#k) names; fin is final(), passed in
-    when many are looked up at once."""
-    u, k = ref.rsplit("#", 1)
-    cs = (final() if fin is None else fin).get(u) or []
-    return cs[int(k)] if int(k) < len(cs) else None
+    """The final case a check id (unit#tag) names, or None where grading
+    dropped it; fin is final_tagged(), passed in when many are looked up at
+    once. A bare number as the tag (unit#k) names the second pass's case k."""
+    u, t = ref.rsplit("#", 1)
+    t = "s" + t if t.isdigit() else t
+    return dict((fin if fin is not None else final_tagged()).get(u) or []).get(t)
 
 
 def _beta(rnd, a, b):
@@ -652,5 +783,6 @@ def saved_units():
 def status():
     f, s = read_pass("first"), read_pass("second")
     return {"prompt": prompt_version(), "approved": approved(), "first": len(f), "second": len(s),
-            "disagreements": len(disagreements()) if f and s else None, "check": check_result(),
+            "disagreements": len(disagreements()) if f and s else None, "grades": grades_result(),
+            "check": check_result(),
             "catch": catch_rate() if s else None}

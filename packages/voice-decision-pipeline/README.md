@@ -82,6 +82,12 @@ Reads this package's line in `versions.txt`, so pre-releases, and releases of
 the other packages in the repo, are never offered. Works from a downloaded
 tarball as well as a clone — no git needed.
 
+A change not yet released can be used on the installed venv and state by
+pointing `VDP_PYLIB` at a checkout's Python code:
+
+    VDP_PYLIB=<checkout>/packages/voice-decision-pipeline/pylib \
+      <checkout>/packages/voice-decision-pipeline/bin/voice-decision-pipeline review
+
 ## Uninstall
 
     ./uninstall.sh                 ask before editing settings.json
@@ -264,15 +270,17 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    same command resumes. Once both have read everything, the sample of 60
    disagreements and the case check of 120 are drawn (`--new-sample` draws
    them afresh).
-4. On the review page: the disagreements (pick the side that holds the
-   decisions as made, or Neither; each card shows only what differs: a
-   decision both sides found with the fields they read differently side by
-   side, or a decision one side alone found, then the quoted messages with
-   the quotes marked and two messages either side cut to 300 characters;
-   decisions both read the same are folded away and the whole stretch is a
-   click away) and the case check (more than 6 wrong
-   fails: the prompt is changed and both passes read again). The final
-   reading is the second pass's, or the side you picked.
+4. On the review page: the disagreements, graded decision by decision. Each
+   card shows only what the passes read differently: a decision both found,
+   with the fields they read differently side by side (pick the side that
+   holds it as made, or Neither), or a decision one side alone found (a
+   decision as stated, or not); then the quoted messages with the quotes
+   marked and two messages either side cut to 300 characters. Decisions both
+   read the same are folded away and the whole stretch is a click away. Then
+   the case check (more than 6 wrong fails: the prompt is changed and both
+   passes read again). The final reading is the second pass's, with each
+   graded decision taken from the side you picked and one graded Neither or
+   not a decision left out.
 5. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it
    is 95% sure at least 95% of decisions are caught, and fails once it is
    95% sure fewer are. In between, `decisions sample-more` adds another 10%
