@@ -29,7 +29,10 @@ umask 077
 PKG=voice-decision-pipeline
 HOME_DIR="${VDP_HOME:-$HOME/.local/share/$PKG}"
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-if [ -d "$HOME_DIR/pylib/vdp" ]; then PYLIB="$HOME_DIR/pylib"
+# VDP_PYLIB runs another copy of the Python code (a checkout's pylib) on the
+# installed venv and state, so a change can be used before it is released.
+if [ -n "${VDP_PYLIB:-}" ]; then PYLIB="$VDP_PYLIB"
+elif [ -d "$HOME_DIR/pylib/vdp" ]; then PYLIB="$HOME_DIR/pylib"
 else PYLIB="$(cd "$(dirname "$SELF")/../pylib" && pwd)"; fi
 EL_HOME="${EMBEDDING_LIB_HOME:-$HOME/.local/share/embedding-lib}"
 EL_PY="$EL_HOME/python/bin/python3"

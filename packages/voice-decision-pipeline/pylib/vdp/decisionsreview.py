@@ -10,7 +10,6 @@ Every answer is written to the state as it is given. Text shown is the
 anonymised copy, the same text that was sent.
 """
 
-import difflib
 import hashlib
 import html
 import re
@@ -86,7 +85,6 @@ def unit_block(u):
 SPEAKER = re.compile(r"^\[(?!code\]|url\]|email\])[^\]\n]{1,60}\] ?", re.M)
 AROUND = 2  # messages shown either side of a quoted one
 CONTEXT_CHARS = 300  # a message shown only as context is cut to this
-PAIR_AT = 0.5  # how alike two cases' questions or quotes are to count as the same decision
 
 
 def messages(text):
@@ -163,28 +161,6 @@ def passage(u, quotes):
     return "<pre>" + "\n\n".join(parts) + "</pre>"
 
 
-def _sim(a, b):
-    r = difflib.SequenceMatcher(None, _norm(a.get("question")), _norm(b.get("question"))).ratio()
-    if a.get("quote") and b.get("quote"):
-        r = max(r, difflib.SequenceMatcher(None, _norm(a["quote"]), _norm(b["quote"])).ratio())
-    return r
-
-
-def pair(a, b):
-    """Two readings' cases paired as the same decision, most alike first:
-    ([(i, j)], [unpaired i], [unpaired j])."""
-    cand = sorted(((_sim(x, y), i, j) for i, x in enumerate(a) for j, y in enumerate(b)), reverse=True)
-    ui, uj, pairs = set(), set(), []
-    for s, i, j in cand:
-        if s < PAIR_AT:
-            break
-        if i not in ui and j not in uj:
-            ui.add(i)
-            uj.add(j)
-            pairs.append((i, j))
-    return sorted(pairs), [i for i in range(len(a)) if i not in ui], [j for j in range(len(b)) if j not in uj]
-
-
 FIELD_SHOWN = {"kind": "kind", "origin": "origin", "ending": "ending", "decided_by": "whose call",
                "outcome": "outcome", "recommended": "Claude recommended at the end"}
 
@@ -207,42 +183,53 @@ def diff_item(x, y):
         (FIELD_SHOWN[k], _value(x, k), _value(y, k)) for k in decisions.COMPARED if sx[k] != sy[k]]
     q = E(x["question"]) + ("" if _norm(x["question"]) == _norm(y["question"])
                             else f"<br><span class=meta>B asks it as: {E(y['question'])}</span>")
-    return (f"<div class=item><p><b>{q}</b></p><table><tr><td></td><td class=meta>A</td><td class=meta>B</td></tr>"
+    return (f"<p><b>{q}</b></p><table><tr><td></td><td class=meta>A</td><td class=meta>B</td></tr>"
             + "".join(f"<tr><td class=meta>{E(k)}</td><td>{E(a)}</td><td>{E(b)}</td></tr>" for k, a, b in rows)
-            + "</table></div>")
+            + "</table>")
 
 
 def only_item(side, c, other_empty):
     other = "B" if side == "A" else "A"
     head = (f"{side} found a decision here; {other} found none." if other_empty else
             f"Only {side} found this decision: is it one, read as stated?")
-    return f"<div class=item><p><b>{E(head)}</b></p>{case_block({**c, 'quote': ''})}</div>"
+    return f"<p><b>{E(head)}</b></p>{case_block({**c, 'quote': ''})}"
 
 
-def disagreement_view(u, a, b):
-    """The short view of one disagreement (A's cases, B's cases): only what
-    differs, then one passage holding every quote; decisions both sides
-    read the same are folded away."""
-    pairs, oa, ob = pair(a, b)
-    differ = [(i, j) for i, j in pairs if decisions.short(a[i]) != decisions.short(b[j])]
-    if not differ and not oa and not ob:
-        # The comparison pairs equal counts by kind and question; where the
-        # likeness pairing finds nothing, show its pairing instead.
-        ia = sorted(range(len(a)), key=lambda i: decisions._key(a[i]))
-        ib = sorted(range(len(b)), key=lambda j: decisions._key(b[j]))
-        pairs = list(zip(ia, ib))
-        differ = [(i, j) for i, j in pairs if decisions.short(a[i]) != decisions.short(b[j])]
-    same = [(i, j) for i, j in pairs if (i, j) not in differ]
-    items = [diff_item(a[i], b[j]) for i, j in differ]
-    items += [only_item("A", a[i], not b) for i in oa]
-    items += [only_item("B", b[j], not a) for j in ob]
-    quotes = [a[i].get("quote") for i, _ in differ] + [b[j].get("quote") for _, j in differ]
-    quotes += [a[i].get("quote") for i in oa] + [b[j].get("quote") for j in ob]
-    out = "".join(items) + "<p class=meta>Where they come from (quotes marked):</p>" + passage(u, quotes)
+def disagreement_view(unit, u, fc, sc, sides, grades):
+    """The short view of one disagreement: each decision the passes read
+    differently, with its own buttons, then one passage holding every quote;
+    decisions both read the same are folded away. fc and sc are the first
+    and second pass's cases, sides which pass is A and which B, grades this
+    unit's {key: pick}. Returns (html, keys to grade)."""
+    side_of = {m: k for k, m in sides.items()}
+    out, keys, quotes, same = [], [], [], []
+    for it in decisions.items(fc, sc):
+        x = fc[it["first"]] if it["first"] is not None else None
+        y = sc[it["second"]] if it["second"] is not None else None
+        if it["same"]:
+            same.append(y)
+            continue
+        if x is not None and y is not None:
+            a, b = (x, y) if sides["A"] == "first" else (y, x)
+            body = diff_item(a, b)
+            picks = ((sides["A"], "A is right"), (sides["B"], "B is right"), ("neither", "Neither"))
+            quotes += [x.get("quote"), y.get("quote")]
+        else:
+            c, m = (x, "first") if x is not None else (y, "second")
+            body = only_item(side_of[m], c, not (sc if m == "first" else fc))
+            picks = (("yes", "A decision as stated"), ("no", "Not a decision as stated"))
+            quotes.append(c.get("quote"))
+        p = grades.get(it["key"])
+        keys.append(it["key"])
+        out.append(f"<div class=item>{body}<div class=row>" + "".join(
+            f"<button class=v data-v={v} aria-pressed={'true' if p == v else 'false'} "
+            f"onclick=\"ddg(this,'{unit}','{it['key']}','{v}')\">{lab}</button>" for v, lab in picks)
+            + "</div></div>")
+    html_ = "".join(out) + "<p class=meta>Where they come from (quotes marked):</p>" + passage(u, quotes)
     if same:
-        out += (f"<details><summary class=meta>{len(same)} decision{'s' if len(same) != 1 else ''} both sides "
-                "read the same</summary>" + "".join(case_block(a[i]) for i, _ in same) + "</details>")
-    return out
+        html_ += (f"<details><summary class=meta>{len(same)} decision{'s' if len(same) != 1 else ''} both sides "
+                  "read the same</summary>" + "".join(case_block(c) for c in same) + "</details>")
+    return html_, keys
 
 
 def decisions_page():
@@ -253,6 +240,10 @@ def decisions_page():
 <p><a href='/decisions/prompt'>Prompt</a> {st['prompt']}: {'approved' if st['approved'] else '<b>not approved</b>'}.</p>
 <p>Read by the first pass: {st['first']} units; by the second: {st['second']}.
 Disagreements: {st['disagreements'] if st['disagreements'] is not None else '—'}.</p>
+<p>Graded: {st['grades']['graded']} of {st['grades']['total']} decisions in the sample. Read differently by both:
+first pass right {st['grades']['first']}, second pass right {st['grades']['second']}, neither {st['grades']['neither']}.
+Found by one pass only: the first's {st['grades']['only']['first']['yes']} decisions, {st['grades']['only']['first']['no']} not;
+the second's {st['grades']['only']['second']['yes']} decisions, {st['grades']['only']['second']['no']} not.</p>
 <p><a href='/decisions/disagree'>Disagreements to grade</a> ·
 <a href='/decisions/check'>Case check</a>: """ + (
         "not drawn yet: it is drawn once both passes have read every unit." if not c.get("drawn") else
@@ -269,7 +260,7 @@ def decisions_check_page():
     if not d.get("ids"):
         return _page("Case check", "<p>Not drawn yet: it is drawn once both passes have read every unit.</p>")
     us = decisions.saved_units()
-    fin = decisions.final()
+    fin = decisions.final_tagged()
     cards = []
     for ref in d["ids"]:
         cs = decisions.case(ref, fin)
@@ -299,28 +290,29 @@ def decisions_disagree_page():
     f, s = decisions.read_pass("first"), decisions.read_pass("second")
     us = decisions.saved_units()
     by = {x["unit"]: x for x in decisions.disagreements()}
+    per = d.get("items", {})
     cards = []
     for u in d["ids"]:
-        pick = (d["answers"].get(u) or {}).get("pick")
         sides = {"A": "first", "B": "second"} if int(hashlib.sha1(u.encode()).hexdigest(), 16) % 2 else {"A": "second", "B": "first"}
-        a, b = ((f if sides[k] == "first" else s).get(u, {}).get("decisions", []) for k in ("A", "B"))
-        cards.append(f"<div class=card data-aud='{E((us.get(u) or {}).get('source', ''))}' data-need='v' data-have='{'v' if pick else ''}'>"
+        g = per.get(u) or {}
+        view, keys = disagreement_view(u, us.get(u), (f.get(u) or {}).get("decisions", []),
+                                       (s.get(u) or {}).get("decisions", []), sides, g)
+        cards.append(f"<div class=card data-aud='{E((us.get(u) or {}).get('source', ''))}' data-need='{' '.join(keys)}' "
+                     f"data-have='{' '.join(k for k in keys if k in g)}'>"
                      f"<div class=meta>they differ on: {E(', '.join((by.get(u) or {}).get('fields', [])))}</div>"
-                     f"{disagreement_view(us.get(u), a, b)}{unit_block(us.get(u))}<div class=row>"
-                     + "".join(f"<button class=v data-v={p} aria-pressed={'true' if pick == p else 'false'} "
-                               f"onclick=\"ddg(this,'{u}','{p}')\">{lab}</button>"
-                               for p, lab in ((sides["A"], "A is right"), (sides["B"], "B is right"), ("neither", "Neither")))
-                     + "</div></div>")
-    return _page("Disagreements", f"""<script>function ddg(el,unit,p){{vpost('/api/decisions/disagree',{{unit,pick:p}}).then(()=>{{
-const c=el.closest('.card');for(const b of c.querySelectorAll('button.v'))b.setAttribute('aria-pressed',b.dataset.v===p?'true':'false');vhave(c,'v')}})}}</script>
-<p>Round {d['round']}: {sum(1 for x in d['ids'] if x in d['answers'])} of {len(d['ids'])} graded. The two passes
-read the same stretch and gave different short answers. Each card shows only what differs: a decision
-both found, with the fields they read differently side by side, or a decision only one side found; under
-them, the quoted messages with each quote marked, and {AROUND} messages either side cut to {CONTEXT_CHARS}
-characters. Decisions both read the same are
-folded away, and the whole stretch is one click down. Pick the side that holds the decisions as made,
-or Neither: a unit graded Neither is left out until it is read again. Which model is which side is
-drawn per unit.</p>
+                     f"{view}{unit_block(us.get(u))}</div>")
+    r = decisions.grades_result()
+    return _page("Disagreements", f"""<script>function ddg(el,unit,item,p){{vpost('/api/decisions/disagree',{{unit,item,pick:p}}).then(()=>{{
+const it=el.closest('.item');for(const b of it.querySelectorAll('button.v'))b.setAttribute('aria-pressed',b.dataset.v===p?'true':'false');
+vhave(el.closest('.card'),item)}})}}</script>
+<p>Round {d['round']}: {r['graded']} of {r['total']} decisions graded, in {len(d['ids'])} units. The two passes
+read the same stretch and gave different short answers. Each decision they read differently is graded on
+its own: one both found, with the fields they read differently side by side (pick the side that holds it
+as made, or Neither), or one only one side found (is it a decision, as stated?). Under them, the quoted
+messages with each quote marked, and {AROUND} messages either side cut to {CONTEXT_CHARS} characters.
+Decisions both read the same are folded away, and the whole stretch is one click down. The final reading
+keeps each decision from the side picked and leaves out one graded Neither or not a decision; the rest of
+the unit stays. Which model is which side is drawn per unit.</p>
 {source_nav()}
 {''.join(cards)}""")
 
@@ -342,11 +334,7 @@ def post(path, body):
         state.write_json(decisions.check_file(), d)
         return "ok"
     if path == "/api/decisions/disagree":
-        d = state.read_json(decisions.grades_file(), None) or {}
-        if body.get("unit") not in d.get("ids", []) or body.get("pick") not in ("first", "second", "neither"):
-            raise ValueError("not in the disagreement sample")
-        d["answers"][body["unit"]] = {"pick": body["pick"]}
-        state.write_json(decisions.grades_file(), d)
+        decisions.grade(body.get("unit"), body.get("item"), body.get("pick"))
         return "ok"
     if path == "/api/decisions/approve":
         if body.get("version") != decisions.prompt_version():
