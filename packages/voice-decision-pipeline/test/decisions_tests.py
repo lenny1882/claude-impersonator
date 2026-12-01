@@ -120,9 +120,15 @@ check("a unit the passes read differently is a disagreement, naming the field",
       ds and all(d["fields"] == ["kind"] for d in ds), ds)
 d = decisions.draw_disagreements()
 c = decisions.draw_check()
+check("the disagreement sample stands while the prompt is unchanged", decisions.draw_disagreements() == d)
+g0 = dict(d, prompt="an-older-prompt")
+state.write_json(decisions.grades_file(), g0)
+d = decisions.draw_disagreements()
+check("the disagreement sample is drawn again after a prompt change with no grade standing",
+      d["prompt"] == decisions.prompt_version() and d["round"] == g0["round"] + 1 and d["earlier"][-1]["prompt"] == "an-older-prompt", d)
 check("the disagreement sample and the case check are drawn", d["ids"] and c["ids"], (d, c))
 check("the final reading is the first pass's", all(decisions.final()[x] == f[x]["decisions"] for x in f))
-check("the case check is drawn from the first pass's reading", c.get("basis") == "first"
+check("the case check is drawn from the first pass's reading", c.get("basis") == "first-sent"
       and all(r.rsplit("#", 1)[1][0] == "f" for r in c["ids"]), c["ids"])
 u = d["ids"][0]
 key = next(it["key"] for it in decisions.items(f[u]["decisions"], s2[u]["decisions"]) if not it["same"])
@@ -186,9 +192,18 @@ check("a unit's decisions are paired by likeness: read differently, read alike, 
 check("readings the comparison finds alike are alike decision by decision",
       all(i["same"] for i in decisions.items([x, same], [same, x])))
 pv = decisions.prompt_version()
+saved = list(state.read_jsonl(decisions.path("units.jsonl")))
+saved += [{"id": "umixed", "source": "slack", "project": "", "records": [], "owner": [], "text": "", "candidate": True},
+          {"id": "ustale", "source": "slack", "project": "", "records": [], "owner": [], "text": "", "candidate": False}]
+state.write_jsonl(decisions.path("units.jsonl"), saved)
 for which, cs in (("first", [x, same, z]), ("second", [same, y, w])):
     with open(decisions.pass_file(which), "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"unit": "umixed", "source": "slack", "decisions": cs, "prompt": pv, "model": which}) + "\n")
+with open(decisions.pass_file("first"), "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"unit": "ustale", "source": "slack", "decisions": [z], "prompt": "older", "model": "first"}) + "\n")
+check("a unit a pass read that is no longer sent is left out of the final reading",
+      "ustale" not in decisions.sent_ids() and "ustale" not in decisions.final() and "umixed" in decisions.final())
+check("and out of a redo", "ustale" not in decisions.redo_set({"all"}, "pv-stale"))
 g = state.read_json(decisions.grades_file())
 g["ids"].append("umixed")
 state.write_json(decisions.grades_file(), g)

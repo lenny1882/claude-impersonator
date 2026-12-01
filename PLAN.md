@@ -894,6 +894,10 @@ plan text lives and which event marks it final:
     and kinds, fails at more than 6 wrong: the prompt is fixed and the
     passes read again. A case graded out on the disagreement page leaves the
     check.
+  - The final reading, the rates and both samples cover only the units the
+    passes send now; a unit read under an earlier sample step and no longer
+    sent counts for nothing. After a prompt change, the disagreement sample
+    and the case check are drawn again while no grade or answer stands.
 - Rules 1–3 deviation entries in GSD `SUMMARY.md` files are the executor's
   decisions made alone, never the owner's evidence: each is a case marked
   so, listed in the review session's Decisions tab for the owner to agree
