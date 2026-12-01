@@ -437,7 +437,7 @@ def redo_set(redo, pv):
         return set(saved["ids"])
     fp, sp = read_pass("first"), read_pass("second")
     hit = set()
-    for u in set(fp) | set(sp):
+    for u in (set(fp) | set(sp)) & sent_ids():
         fc, sc = (fp.get(u) or {}).get("decisions", []), (sp.get(u) or {}).get("decisions", [])
         if "all" in redo or {c["kind"] for c in fc + sc} & redo or set(item_fields(fc, sc)) & redo:
             hit.add(u)
@@ -453,6 +453,13 @@ def to_send(us):
     """The units the passes read: every candidate and the sample's units."""
     s = sample(us, sample_state()["step"])
     return [u for u in us if u["candidate"] or u["id"] in s]
+
+
+def sent_ids():
+    """The ids of the units the passes read now (to_send over the saved
+    units). A pass file can also hold units read under an earlier sample
+    step or unit split that are no longer sent; they count for nothing."""
+    return {u["id"] for u in to_send(list(saved_units().values()))}
 
 
 REDO_NAMES = ("all", "found") + COMPARED
@@ -535,10 +542,11 @@ def compare(a, b):
 
 
 def disagreements():
-    """[{unit, source, fields}] for every unit both passes read and disagree on."""
+    """[{unit, source, fields}] for every unit sent now that both passes read
+    and disagree on."""
     f, s = read_pass("first"), read_pass("second")
     out = []
-    for u in sorted(set(f) & set(s)):
+    for u in sorted(set(f) & set(s) & sent_ids()):
         d = compare(f[u]["decisions"], s[u]["decisions"])
         if d:
             out.append({"unit": u, "source": f[u]["source"], "fields": d})
@@ -551,10 +559,15 @@ def grades_file():
 
 def draw_disagreements(new=False):
     """The owner's sample of disagreements, spread over sources, drawn once a
-    round."""
+    round, and again when the prompt has changed and no grade stands (a
+    grade stands only with the cases it was given against). The round drawn
+    before is kept under "earlier"."""
     cur = state.read_json(grades_file(), None)
-    if cur and not new:
+    standing = any(isinstance(g, dict) and g.get("sig") for u in (cur or {}).get("items", {}).values()
+                   for g in u.values())
+    if cur and not new and (cur.get("prompt") == prompt_version() or standing):
         return cur
+    new = new or bool(cur)
     ds = disagreements()
     by = defaultdict(list)
     for d in ds:
@@ -650,7 +663,8 @@ def _sig(fc, sc, it):
 
 
 def final_tagged():
-    """{unit id: [(tag, case)]}: the first pass's reading (the default, as
+    """{unit id: [(tag, case)]} over the units sent now (sent_ids): the
+    first pass's reading (the default, as
     the voice labels take the first labeller's), with the owner's grades
     applied. Graded decision by decision: one read differently is taken from
     the side picked and dropped for neither or not the owner's; one only one
@@ -661,7 +675,10 @@ def final_tagged():
     f, s = read_pass("first"), read_pass("second")
     per = (state.read_json(grades_file(), None) or {}).get("items", {})
     out = {}
+    sent = sent_ids()
     for u, r in f.items():
+        if u not in sent:
+            continue
         fc = r["decisions"]
         sc = (s.get(u) or {}).get("decisions")
         if sc is None or u not in per:
@@ -784,7 +801,7 @@ def _rates():
     f, s = read_pass("first"), read_pass("second")
     total, fd = 0, Counter()
     kn, kd = Counter(), Counter()
-    for u in set(f) & set(s):
+    for u in set(f) & set(s) & sent_ids():
         fc, sc = f[u]["decisions"], s[u]["decisions"]
         for it in items(fc, sc):
             x = fc[it["first"]] if it["first"] is not None else None
@@ -816,7 +833,7 @@ def draw_check(new=False):
     standing was drawn from another default reading and holds no answers."""
     cur = state.read_json(check_file(), None)
     if cur and not new and cur.get("prompt") == prompt_version() and (
-            cur.get("basis") == "first" or cur.get("answers")):
+            cur.get("basis") == "first-sent" or cur.get("answers")):
         return cur
     fin = final_tagged()
     src = {u: r["source"] for u, r in read_pass("first").items()}
@@ -833,7 +850,7 @@ def draw_check(new=False):
         for k in sorted(cells, key=str):
             if cells[k] and len(ids) < CHECK_SIZE:
                 ids.append(cells[k].pop())
-    d = {"round": (cur or {}).get("round", 0) + 1, "prompt": prompt_version(), "basis": "first", "ids": ids,
+    d = {"round": (cur or {}).get("round", 0) + 1, "prompt": prompt_version(), "basis": "first-sent", "ids": ids,
          "answers": {}, "earlier": ((cur or {}).get("earlier", []) + [cur]) if cur else []}
     state.write_json(check_file(), d)
     return d
