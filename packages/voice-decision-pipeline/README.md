@@ -280,7 +280,9 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    pass's, with each graded decision taken from the side you picked and one
    graded Neither, not yours or not a decision left out. Decision extraction
    (`/decisions`) lists where the passes disagree, most to least, per field
-   and per kind: fix the prompt where a rate is high, then
+   (the choice, kind, origin, ending, whose call, who it came from, outcome
+   and whether Claude recommended at the end; two choices differ only where
+   they share almost no words) and per kind: fix the prompt where a rate is high, then
    `decisions extract --redo <names>` and `decisions extract --second --redo
    <names>` read those units again.
 5. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it

@@ -191,6 +191,16 @@ check("a unit's decisions are paired by likeness: read differently, read alike, 
       [(i["key"], i["same"]) for i in its] == [("0:1", False), ("1:0", True), ("2:-", False), ("-:2", False)], its)
 check("readings the comparison finds alike are alike decision by decision",
       all(i["same"] for i in decisions.items([x, same], [same, x])))
+check("one choice worded two ways reads alike",
+      decisions.differ(case_("Q?", "q", choice="Use vitest for the unit tests"),
+                       case_("Q?", "q", choice="Unit tests run on vitest")) == [])
+check("two different choices differ on the choice",
+      decisions.differ(case_("Q?", "q", choice="Use vitest"), case_("Q?", "q", choice="Keep jest")) == ["choice"])
+check("a choice against none differs on the choice",
+      decisions.differ(case_("Q?", "q", choice="Use vitest"), case_("Q?", "q", choice="")) == ["choice"])
+check("who a decision came from is compared, self-01 counting as no one else",
+      decisions.differ(case_("Q?", "q", **{"from": "client-03"}), case_("Q?", "q")) == ["from"]
+      and decisions.differ(case_("Q?", "q", **{"from": "self-01"}), case_("Q?", "q")) == [])
 pv = decisions.prompt_version()
 saved = list(state.read_jsonl(decisions.path("units.jsonl")))
 saved += [{"id": "umixed", "source": "slack", "project": "", "records": [], "owner": [], "text": "", "candidate": True},

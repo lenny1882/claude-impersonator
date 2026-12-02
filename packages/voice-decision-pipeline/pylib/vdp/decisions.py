@@ -398,7 +398,7 @@ def shown_prompt():
 # --- the passes ------------------------------------------------------------------------------
 
 PASSES = {"first": "extract_first", "second": "extract_second"}
-COMPARED = ("kind", "origin", "ending", "decided_by", "outcome", "recommended")
+COMPARED = ("choice", "kind", "origin", "ending", "decided_by", "from", "outcome", "recommended")
 CHECK_SIZE = 120
 CHECK_MAX_WRONG = 6
 DISAGREE_SAMPLE = 60
@@ -517,10 +517,47 @@ def run(which, redo=(), log=print):
 
 
 def short(case):
-    """The short answers two passes are compared on."""
-    return {"kind": case["kind"], "origin": case["origin"], "ending": case["ending"],
-            "decided_by": case["decided_by"], "outcome": case["outcome"],
-            "recommended": bool((case.get("recommended_last") or "").strip())}
+    """The short answers two passes are compared on (the choice by its
+    words, so the two models' wordings of one choice read alike)."""
+    return {"choice": _choice_words(case.get("choice")), "kind": case["kind"], "origin": case["origin"],
+            "ending": case["ending"], "decided_by": case["decided_by"], "from": _norm(case.get("from")).replace("self-01", ""),
+            "outcome": case["outcome"], "recommended": bool((case.get("recommended_last") or "").strip())}
+
+
+# Two choices are the same choice unless they share almost no words: under
+# CHOICE_ALIKE_AT word overlap (Dice, over content words with plain endings
+# cut): rewordings of one choice share more words than that.
+CHOICE_ALIKE_AT = 0.1
+_CHOICE_STOP = set("the a an to of and or in for on at by with as is it its be this that from into then than "
+                   "not no do does did was were are has have had will would should can could just only all any "
+                   "via".split())
+
+
+def _choice_words(t):
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", (t or "").lower()):
+        if w in _CHOICE_STOP:
+            continue
+        for suf in ("ing", "ed", "es", "s"):
+            if len(w) > 4 and w.endswith(suf):
+                w = w[:-len(suf)]
+                break
+        out.add(w)
+    return frozenset(out)
+
+
+def _alike(k, a, b):
+    if k != "choice":
+        return a == b
+    if not a and not b:
+        return True
+    return 2 * len(a & b) / (len(a) + len(b)) >= CHOICE_ALIKE_AT
+
+
+def differ(x, y):
+    """[field] of COMPARED that two cases are read differently on."""
+    a, b = short(x), short(y)
+    return [k for k in COMPARED if not _alike(k, a[k], b[k])]
 
 
 def _key(case):
@@ -536,8 +573,7 @@ def compare(a, b):
         return ["count"]
     out = []
     for x, y in zip(sorted(a, key=_key), sorted(b, key=_key)):
-        sx, sy = short(x), short(y)
-        out += [k for k in COMPARED if sx[k] != sy[k] and k not in out]
+        out += [k for k in differ(x, y) if k not in out]
     return out
 
 
@@ -626,12 +662,12 @@ def items(fc, sc):
     the questions or quotes are; where that finds no difference, by the
     comparison's own pairing (kind, then question)."""
     pairs, of, os_ = pair(fc, sc)
-    if not compare(fc, sc) or (all(short(fc[i]) == short(sc[j]) for i, j in pairs) and not of and not os_):
+    if not compare(fc, sc) or (all(not differ(fc[i], sc[j]) for i, j in pairs) and not of and not os_):
         # Readings the comparison finds alike are alike decision by decision.
         ia = sorted(range(len(fc)), key=lambda i: _key(fc[i]))
         ib = sorted(range(len(sc)), key=lambda j: _key(sc[j]))
         pairs, of, os_ = sorted(zip(ia, ib)), [], []
-    out = [{"key": f"{i}:{j}", "first": i, "second": j, "same": short(fc[i]) == short(sc[j])} for i, j in pairs]
+    out = [{"key": f"{i}:{j}", "first": i, "second": j, "same": not differ(fc[i], sc[j])} for i, j in pairs]
     out += [{"key": f"{i}:-", "first": i, "second": None, "same": False} for i in of]
     out += [{"key": f"-:{j}", "first": None, "second": j, "same": False} for j in os_]
     return out
@@ -772,8 +808,7 @@ def item_fields(fc, sc):
         if it["first"] is None or it["second"] is None:
             out.append("found")
         elif not it["same"]:
-            a, b = short(fc[it["first"]]), short(sc[it["second"]])
-            out += [k for k in COMPARED if a[k] != b[k]]
+            out += differ(fc[it["first"]], sc[it["second"]])
     return out
 
 
@@ -813,8 +848,7 @@ def _rates():
             if x is None or y is None:
                 fd["found"] += 1
             elif not it["same"]:
-                a, b = short(x), short(y)
-                fd.update(k for k in COMPARED if a[k] != b[k])
+                fd.update(differ(x, y))
             if x is None or y is None or not it["same"]:
                 kd.update(ks)
     r = lambda d, n: round(d / n, 3) if n else 0.0

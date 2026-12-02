@@ -161,7 +161,7 @@ def passage(u, quotes):
     return "<pre>" + "\n\n".join(parts) + "</pre>"
 
 
-FIELD_SHOWN = {"kind": "kind", "origin": "origin", "ending": "ending", "decided_by": "whose call",
+FIELD_SHOWN = {"choice": "choice", "from": "who it came from", "kind": "kind", "origin": "origin", "ending": "ending", "decided_by": "whose call",
                "outcome": "outcome", "recommended": "Claude recommended at the end"}
 
 
@@ -170,6 +170,8 @@ def _value(c, k):
         return c["decided_by"] + (f" ({c['from']})" if c.get("from") else "")
     if k == "outcome":
         return c["outcome"] + (f": {c['outcome_ref']}" if c.get("outcome_ref") else "")
+    if k == "from":
+        return c.get("from") or "self-01"
     if k == "recommended":
         return c.get("recommended_last") or "(nothing)"
     return c.get(k) or ""
@@ -178,9 +180,8 @@ def _value(c, k):
 def diff_item(x, y):
     """One decision both sides found but read differently: the question, the
     fields that differ side by side, the choice for context, and the passage."""
-    sx, sy = decisions.short(x), decisions.short(y)
     rows = [("choice", x.get("choice") or "", y.get("choice") or "")] + [
-        (FIELD_SHOWN[k], _value(x, k), _value(y, k)) for k in decisions.COMPARED if sx[k] != sy[k]]
+        (FIELD_SHOWN[k], _value(x, k), _value(y, k)) for k in decisions.differ(x, y) if k != "choice"]
     q = E(x["question"]) + ("" if _norm(x["question"]) == _norm(y["question"])
                             else f"<br><span class=meta>B asks it as: {E(y['question'])}</span>")
     return (f"<p><b>{q}</b></p><table><tr><td></td><td class=meta>A</td><td class=meta>B</td></tr>"
