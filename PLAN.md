@@ -872,17 +872,28 @@ plan text lives and which event marks it final:
 - Extraction is two blind passes, Sonnet 5.5 then Opus 5.5, compared on the
   short answers: whether the item holds a decision, the choice, the kind,
   whose decision it was, what Claude recommended, who it came from and the
-  outcome. As with the voice labels (§3.4), the first pass's reading is the
+  outcome. Two choices are the same choice unless they share almost no
+  words, so one choice worded two ways is not a disagreement; the owner as
+  the source counts as no one else. As with the voice labels (§3.4), the first pass's reading is the
   default, the owner's grades correct only what they grade, and the two
   passes' disagreements show where the prompt is weak:
-  - Within a unit, the two readings' decisions are paired by how alike their
-    questions or quotes are. The disagreement rate is measured decision by
+  - Within a unit, the two readings' decisions are paired by how alike they
+    are: the wording of their questions, or the words of question and
+    choice together, most alike first. Never by the quotes (in one thread or
+    pull request, quotes from one comment would pair unrelated decisions)
+    and never by the order or kind a pass listed them under, so the same
+    decisions listed in another order are not a disagreement. An outcome
+    read as kept by one pass and unknown by the other is not a disagreement
+    either. The disagreement rate is measured decision by
     decision over every unit both passes read, per compared field, for a
     decision only one pass found, and per kind. A high rate is fixed in the
     prompt, then both passes read again the units with a decision of that
     kind or whose readings differ on that field (`--redo`).
-  - A sample of 60 disagreeing units is graded by the owner decision by
-    decision. Only the owner's decisions count. One both found but read
+  - A sample of 60 decisions the two passes read differently is graded by
+    the owner, one decision a card with only its own quotes' passage,
+    spread over sources and taken one a unit while other units have any
+    left. A sample drawn before as whole units is drawn again as decisions,
+    its standing grades kept in it. Only the owner's decisions count. One both found but read
     differently takes the side that holds it as made, neither, or not the
     owner's; one only one side found is the owner's decision as stated, a
     decision but not the owner's, or not a decision. A decision both read
@@ -1583,7 +1594,21 @@ runs; the changes owed to `claude-package-kit` go to that project.
 
 ### 8.1 Sources and corpus
 
-- Decision extraction from every source (§4.9).
+- Decision extraction from every source (§4.9). Against §4.9, still owed:
+  - The candidate filter picks threads weighing options and pull request
+    comments asking for changes, not only by wording.
+  - A GSD `CONTEXT.md` decision records how its question was answered (one
+    by one or overridden, accepted in bulk, auto mode, an infrastructure
+    skip, Claude's Discretion, or no discuss session found), so its weight
+    can follow.
+  - The prompt says a case covers the whole exchange, and lets a relayed
+    call the owner agreed with count as the owner's as well as its maker's.
+    These go in only when the prompt changes for another reason (a failed
+    case check), not on their own, since a change has both passes read
+    again.
+  - The extraction prompt's default in the code matches the approved prompt
+    in the state's `settings.json`, so another machine or a fresh install
+    extracts with the same rules.
 
 ### 8.2 Voice
 
