@@ -1391,7 +1391,10 @@ after install, because `update.sh` reruns the installer from it.
   `voice-runtime`, `question-store`, `decision-runtime`), each tagged
   `<package>-vX.Y.Z` on its `release/<package>-vX.x` branch. A runtime's
   version says nothing about its model, which is gated by validation and
-  trust levels. No pre-releases are written to `versions.txt`.
+  trust levels. A pre-release (`-alphaN`, `-betaN`, `-rcN`) goes in the
+  third column of its package's `versions.txt` line, and only an install
+  that has run `./update.sh --pre` is offered it; `./update.sh --version X`
+  installs any one release by name.
 - **End-to-end tests:** one Docker box for the monorepo: Ubuntu with real
   Claude Code installed and logged in, each package copied from the checkout
   (`tar` piped through `docker exec`) and installed with its `install.sh`;

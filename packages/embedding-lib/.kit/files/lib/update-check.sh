@@ -6,8 +6,10 @@
 # state file. It never fetches, never touches the install directory, and never
 # installs anything — upgrading is always an explicit `./update.sh`.
 #
-# A release left as a draft or marked pre-release is never reported, no
-# matter how its version number sorts. update.sh downloads that release's
+# A release left as a draft is never reported. A pre-release is reported only
+# on the pre-release channel, which `./update.sh --pre` turns on by writing
+# "pre" to the channel file in the state directory; on the stable channel it is
+# never reported, no matter how its version number sorts. update.sh downloads that release's
 # embedding-lib.tar.gz asset directly — no git involved, so this works the same
 # whether the install came from a git clone or a downloaded tarball.
 #
@@ -35,7 +37,7 @@
 #   session-start     hook-json, then today's check and claude-check in the
 #                     background; what install.sh registers on SessionStart
 #   claude-check      run claude_updated if Claude Code's version changed
-#   status            installed / available / last checked
+#   status            installed / channel / available / last checked
 #   record-install <version> <repo-dir>    called by install.sh
 #   clear             forget what the last check found
 
@@ -52,46 +54,114 @@ AVAIL="$STATE/available"
 URL_F="$STATE/available-url"
 INSTALLED="$STATE/installed"
 REPO_F="$STATE/repo-dir"
+CHANNEL_F="$STATE/channel"
 
 read_file() { cat "$1" 2>/dev/null | head -1 | tr -d '[:space:]'; }
 
-# True when $2 is a strictly higher version than $1. sort -V orders 1.9.0
-# below 1.10.0, which a string comparison would get backwards.
-newer_than() {
-  [ -n "$2" ] || return 1
-  [ "$1" = "$2" ] && return 1
-  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]
-}
+CHANNEL=stable
+[ "$(read_file "$CHANNEL_F")" = pre ] && CHANNEL=pre
 
+# --- version order -------------------------------------------------------------
+# new-package.sh inserts this ahead of the release lookup, in update.sh and in
+# lib/update-check.sh. The monorepo release workflow and skill/bin/kit-lib.sh
+# carry copies; test/run-tests.sh checks every copy against the same cases.
+#
+# A version is numbers joined by dots — 1.2.3, or 1.2.3.4 for a build tweak —
+# optionally followed by a pre-release suffix: -alpha, -beta or -rc, each with
+# an optional number (1.0.0-rc, 1.0.0-rc3). Missing parts count as 0, so
+# 1.2.3 = 1.2.3.0 and 1.2.3 < 1.2.3.4 < 1.2.4. A pre-release ranks below its
+# own final release: 1.0.0-alpha1 < 1.0.0-beta8 < 1.0.0-rc < 1.0.0-rc2 <
+# 1.0.0-rc10 < 1.0.0. sort -V is not used: it puts 1.0.0-rc1 above 1.0.0.
+
+# What a lookup accepts: any version on the pre-release channel, a version
+# with no suffix on the stable one. Anything else in a tag is skipped.
+VERSION_RE='^[0-9]+(\.[0-9]+)*(-(alpha|beta|rc)[0-9]*)?$'
+STABLE_RE='^[0-9]+(\.[0-9]+)*$'
+
+# version_gt <a> <b> — true when <b> is a strictly higher version than <a>.
+# An empty <b> is never higher; anything is higher than an empty <a>.
+version_gt() {
+  local a=$1 b=$2 ac bc ap="" bp="" i x y al bl ar br an bn
+  [ -n "$b" ] || return 1
+  [ -n "$a" ] || return 0
+  ac=${a%%-*}; bc=${b%%-*}
+  [ "$a" = "$ac" ] || ap=${a#*-}
+  [ "$b" = "$bc" ] || bp=${b#*-}
+  local IFS=.
+  # shellcheck disable=SC2206
+  local -a as=($ac) bs=($bc)
+  i=0
+  while [ "$i" -lt "${#as[@]}" ] || [ "$i" -lt "${#bs[@]}" ]; do
+    x=${as[i]:-0}; y=${bs[i]:-0}
+    x=${x//[!0-9]/}; y=${y//[!0-9]/}
+    x=$((10#${x:-0})); y=$((10#${y:-0}))
+    [ "$y" -gt "$x" ] && return 0
+    [ "$y" -lt "$x" ] && return 1
+    i=$((i + 1))
+  done
+  [ "$ap" = "$bp" ] && return 1
+  [ -n "$bp" ] || return 0   # b is the final release a was a pre-release of
+  [ -n "$ap" ] || return 1
+  al=${ap%%[0-9]*}; bl=${bp%%[0-9]*}
+  case $al in alpha) ar=1 ;; beta) ar=2 ;; rc) ar=3 ;; *) ar=0 ;; esac
+  case $bl in alpha) br=1 ;; beta) br=2 ;; rc) br=3 ;; *) br=0 ;; esac
+  [ "$br" -eq "$ar" ] || { [ "$br" -gt "$ar" ]; return; }
+  [ "$bl" = "$al" ] || { [[ $bl > $al ]]; return; }
+  an=${ap#"$al"}; bn=${bp#"$bl"}
+  an=${an//[!0-9]/}; bn=${bn//[!0-9]/}
+  [ "$((10#${bn:-0}))" -gt "$((10#${an:-0}))" ]
+}
 # --- release lookup: versions.txt on the versions branch ---------------------
 # new-package.sh inserts this for a package in a monorepo. There,
 # /releases/latest returns whichever package released last, so the repo's
-# release workflow keeps one line per package — "<name> <version>" — in
-# versions.txt on the versions branch. It writes a package's line only after
-# that release's tarball is uploaded, and never for a pre-release, so the file
-# never names a version that cannot be downloaded.
+# release workflow keeps one line per package in versions.txt on the versions
+# branch:
+#
+#   <name> <stable version> [<pre-release version>]
+#
+# The stable column is "-" for a package with only pre-releases so far. The
+# third column is there only while a pre-release is higher than the stable
+# version. The workflow writes a line only after that release's tarball is
+# uploaded, so the file never names a version that cannot be downloaded.
+#
+# The stable channel (CHANNEL unset or "stable") reads column 2 only; the
+# pre-release channel (CHANNEL=pre) takes the higher of columns 2 and 3.
 #
 # release_lookup sets tag, latest and rel_url, or returns 1 with the reason in
-# lookup_error. It runs curl as "${CURL[@]}", so a caller can wrap it in
-# `timeout`. VERSIONS_URL can be overridden, which is how tests run it against
-# a local file.
+# lookup_error. release_for <version> sets tag and rel_url for one named
+# version, for update.sh --version. It runs curl as "${CURL[@]}", so a caller
+# can wrap it in `timeout`. VERSIONS_URL can be overridden, which is how tests
+# run it against a local file.
 
 VERSIONS_URL="${VERSIONS_URL:-https://raw.githubusercontent.com/$GITHUB_SLUG/versions/versions.txt}"
 
+release_for() {
+  tag="$PROJECT-v$1"
+  rel_url="https://github.com/$GITHUB_SLUG/releases/tag/$tag"
+}
+
 release_lookup() {
-  local list
+  local list line stable pre
   tag=""; latest=""; rel_url=""; lookup_error=""
 
   list=$("${CURL[@]}" -fsSL "$VERSIONS_URL" 2>/dev/null) \
     || { lookup_error="Could not read $VERSIONS_URL — no release published yet, or no network."; return 1; }
 
-  latest=$(printf '%s\n' "$list" | awk -v p="$PROJECT" '$1 == p { print $2; exit }' \
-    | grep -E '^[0-9]+(\.[0-9]+)*$') || true
+  line=$(printf '%s\n' "$list" | awk -v p="$PROJECT" '$1 == p { print $2, $3; exit }')
+  stable=$(printf '%s' "${line%% *}" | grep -E "$STABLE_RE") || true
+  latest=$stable
+  if [ "${CHANNEL:-stable}" = pre ]; then
+    pre=$(printf '%s' "${line#* }" | grep -E "$VERSION_RE") || true
+    version_gt "$latest" "$pre" && latest=$pre
+  fi
   [ -n "$latest" ] || { lookup_error="$VERSIONS_URL lists no release of $PROJECT yet."; return 1; }
 
-  tag="$PROJECT-v$latest"
-  rel_url="https://github.com/$GITHUB_SLUG/releases/tag/$tag"
+  release_for "$latest"
 }
+
+# True when $2 is a strictly higher version than $1; version_gt, above, ranks
+# a pre-release below its own final release.
+newer_than() { version_gt "$1" "$2"; }
 
 update_pending() {
   local have want
@@ -226,6 +296,7 @@ case "${1:-status}" in
   status)
     printf '%s\n' "$DISPLAY_NAME"
     printf '  installed:    %s\n' "$(read_file "$INSTALLED" || true)"
+    printf '  channel:      %s\n' "$CHANNEL"
     printf '  available:    %s\n' "$(read_file "$AVAIL" | grep . || echo '(none found)')"
     printf '  release url:  %s\n' "$(read_file "$URL_F" | grep . || echo '-')"
     printf '  last checked: %s\n' "$(read_file "$STAMP" | grep . || echo 'never')"

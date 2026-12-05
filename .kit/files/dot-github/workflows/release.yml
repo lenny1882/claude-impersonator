@@ -7,7 +7,13 @@ name: Release
 # package's update.sh and lib/update-check.sh read.
 #
 # /releases/latest is no use here: it returns whichever package released last.
-# versions.txt holds one "<package> <version>" line per package instead.
+# versions.txt holds one line per package instead:
+#
+#   <package> <stable version> [<pre-release version>]
+#
+# The stable column is "-" until the package has a stable release. The third
+# column is there only while a pre-release is higher than the stable version:
+# a stable release at or above it clears it.
 #
 # GitHub fires this on any matching tag push, regardless of branch — a tag push
 # and a branch push are separate ref events, so `on.push` can't require the tag
@@ -16,9 +22,11 @@ name: Release
 # created, and it only ever tags release/<package>-vX.x after moving it onto
 # main.
 #
-# A hyphen after the version (handoff-gate-v1.2.0-rc1) makes a pre-release,
-# which never reaches versions.txt and so is never offered to anyone. The
-# hyphens in the package name and before the v do not count.
+# The version is X.Y.Z, or X.Y.Z.W for a build tweak, optionally followed by
+# -alpha, -beta or -rc with an optional number. A suffix
+# (handoff-gate-v1.2.0-rc1) makes a pre-release: it goes in versions.txt's
+# third column, which only an install that has run ./update.sh --pre reads.
+# The hyphens in the package name and before the v do not count.
 #
 # The tarball holds only what the package lists in packages/<package>/PAYLOAD,
 # archived from packages/<package> at the tag so it unpacks flat as
@@ -45,10 +53,11 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "$TAG" =~ ^(.+)-v([0-9]+\.[0-9]+\.[0-9]+)(-.+)?$ ]]; then
-            echo "::error::$TAG is not <package>-vX.Y.Z"; exit 1
+          if [[ ! "$TAG" =~ ^(.+)-v([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)(-(alpha|beta|rc)[0-9]*)?$ ]]; then
+            echo "::error::$TAG is not <package>-vX.Y.Z or <package>-vX.Y.Z.W, with an optional -alphaN, -betaN or -rcN"; exit 1
           fi
-          pkg="${BASH_REMATCH[1]}"; version="${BASH_REMATCH[2]}"; pre="${BASH_REMATCH[3]}"
+          pkg="${BASH_REMATCH[1]}"; pre="${BASH_REMATCH[4]}"
+          version="${BASH_REMATCH[2]}$pre"
           git cat-file -e "$TAG:packages/$pkg/PAYLOAD" 2>/dev/null \
             || { echo "::error::no packages/$pkg/PAYLOAD at $TAG"; exit 1; }
           {
@@ -98,14 +107,51 @@ jobs:
       # branch; the loser's push is rejected as a non-fast-forward, and it
       # re-reads the branch and tries again. A version lower than the one
       # already listed (a patch to an older major line) leaves the line alone.
+      # A pre-release goes in the third column, and only when it is higher
+      # than both versions already listed.
       - name: Record the version in versions.txt
-        if: env.PRERELEASE == ''
         env:
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
+          # version_gt <a> <b>: true when <b> is a higher version than <a>, with
+          # a pre-release below its own final release (1.0.0-rc2 < 1.0.0).
+          # sort -V gets that backwards. A copy of template/lookup/version-gt.sh
+          # in claude-package-kit, which tests every copy against the same cases.
+          version_gt() {
+            local a=$1 b=$2 ac bc ap="" bp="" i x y al bl ar br an bn
+            [ -n "$b" ] || return 1
+            [ -n "$a" ] || return 0
+            ac=${a%%-*}; bc=${b%%-*}
+            [ "$a" = "$ac" ] || ap=${a#*-}
+            [ "$b" = "$bc" ] || bp=${b#*-}
+            local IFS=.
+            # shellcheck disable=SC2206
+            local -a as=($ac) bs=($bc)
+            i=0
+            while [ "$i" -lt "${#as[@]}" ] || [ "$i" -lt "${#bs[@]}" ]; do
+              x=${as[i]:-0}; y=${bs[i]:-0}
+              x=${x//[!0-9]/}; y=${y//[!0-9]/}
+              x=$((10#${x:-0})); y=$((10#${y:-0}))
+              [ "$y" -gt "$x" ] && return 0
+              [ "$y" -lt "$x" ] && return 1
+              i=$((i + 1))
+            done
+            [ "$ap" = "$bp" ] && return 1
+            [ -n "$bp" ] || return 0   # b is the final release a was a pre-release of
+            [ -n "$ap" ] || return 1
+            al=${ap%%[0-9]*}; bl=${bp%%[0-9]*}
+            case $al in alpha) ar=1 ;; beta) ar=2 ;; rc) ar=3 ;; *) ar=0 ;; esac
+            case $bl in alpha) br=1 ;; beta) br=2 ;; rc) br=3 ;; *) br=0 ;; esac
+            [ "$br" -eq "$ar" ] || { [ "$br" -gt "$ar" ]; return; }
+            [ "$bl" = "$al" ] || { [[ $bl > $al ]]; return; }
+            an=${ap#"$al"}; bn=${bp#"$bl"}
+            an=${an//[!0-9]/}; bn=${bn//[!0-9]/}
+            [ "$((10#${bn:-0}))" -gt "$((10#${an:-0}))" ]
+          }
+
           for attempt in 1 2 3 4 5; do
             parent=()
             if git fetch -q origin versions 2>/dev/null; then
@@ -115,17 +161,28 @@ jobs:
               : > versions.txt
             fi
 
-            listed=$(awk -v p="$PKG" '$1 == p { print $2 }' versions.txt)
-            if [ -n "$listed" ] && [ "$(printf '%s\n%s\n' "$listed" "$VERSION" | sort -V | tail -1)" = "$listed" ]; then
-              echo "versions.txt already lists $PKG $listed; leaving it"; exit 0
+            old=$(awk -v p="$PKG" '$1 == p' versions.txt)
+            stable=$(awk -v p="$PKG" '$1 == p && $2 != "-" { print $2 }' versions.txt)
+            pre=$(awk -v p="$PKG" '$1 == p { print $3 }' versions.txt)
+            if [ -z "$PRERELEASE" ]; then
+              # Never lower: a patch to an older major line leaves the line alone.
+              version_gt "$stable" "$VERSION" && stable=$VERSION
+              # A pre-release at or below the stable version is no longer news.
+              version_gt "$stable" "$pre" || pre=""
+            else
+              version_gt "$stable" "$VERSION" && version_gt "$pre" "$VERSION" && pre=$VERSION
+            fi
+            new="$PKG ${stable:--}${pre:+ $pre}"
+            if [ "$new" = "$old" ]; then
+              echo "versions.txt already lists $old; leaving it"; exit 0
             fi
 
-            { awk -v p="$PKG" '$1 != p' versions.txt; echo "$PKG $VERSION"; } | sort > versions.new
+            { awk -v p="$PKG" '$1 != p' versions.txt; echo "$new"; } | sort > versions.new
             blob=$(git hash-object -w versions.new)
             tree=$(printf '100644 blob %s\tversions.txt\n' "$blob" | git mktree)
             commit=$(git commit-tree "$tree" "${parent[@]}" -m "$PKG $VERSION")
             if git push -q origin "$commit:refs/heads/versions"; then
-              echo "versions.txt now lists $PKG $VERSION"; exit 0
+              echo "versions.txt now lists $new"; exit 0
             fi
             sleep $((attempt * 5))
           done
