@@ -122,11 +122,15 @@ there. It reads each runtime's `manifest.json` to say which build runs here.
 
 ## Update
 
-    ./update.sh            check, ask, upgrade, reinstall
-    ./update.sh --check    report what is available and stop
+    ./update.sh                  check, ask, upgrade, reinstall
+    ./update.sh --check          report what is available and stop
+    ./update.sh --pre            follow pre-releases (1.3.0-rc2) from now on
+    ./update.sh --stable         go back to stable releases only
+    ./update.sh --version 1.2.0  install exactly that release, older or newer
 
-Reads this package's line in `versions.txt`, so pre-releases, and releases of
-the other packages in the repo, are never offered. Works from a downloaded
+Reads this package's line in `versions.txt`, so releases of the other
+packages in the repo are never offered, and pre-releases only once `--pre` has
+been run on this install; the update notice follows the same setting. Works from a downloaded
 tarball as well as a clone, no git needed. This is the package's own release
 notice, separate from the build notice above.
 

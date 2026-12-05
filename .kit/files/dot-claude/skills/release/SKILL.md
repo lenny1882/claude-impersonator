@@ -36,6 +36,38 @@ don't pick one.
 
 Below, `<pkg>` is that name.
 
+## Version forms
+
+`packages/<pkg>/VERSION` holds one of these, and the tag is `<pkg>-v` followed
+by it. The bump in step 2 can be to any of them; ask which when what is being
+released doesn't make it obvious.
+
+| Form | Example | Use it for |
+|---|---|---|
+| `X.Y.Z` | `1.4.0` | a normal patch, minor or major release |
+| `X.Y.Z.W` | `1.4.0.1` | a build tweak too small to be a patch: packaging, a comment, a workflow fix. It ranks between `1.4.0` and `1.4.1`, and is a stable release |
+| `X.Y.Z-alphaN` | `2.0.0-alpha1` | an early pre-release |
+| `X.Y.Z-betaN` | `2.0.0-beta3` | a feature-complete pre-release |
+| `X.Y.Z-rcN` | `2.0.0-rc2` | a release candidate |
+
+The number after `alpha`, `beta` or `rc` is optional (`3.0.0-rc` is fine),
+but once a line has used numbers, keep using them: `rc` < `rc1` < `rc2` <
+`rc10`. Pre-releases of one version rank alpha < beta < rc < the final
+release, so `2.0.0-rc2` < `2.0.0`. The workflow rejects any other suffix.
+
+A tag with a suffix is published as a GitHub pre-release, and the workflow
+puts it in the third column of the package's line in `versions.txt`. Installs
+only see it once they have run `./update.sh --pre`; `./update.sh --version X`
+installs any one release by name.
+
+**Moving through pre-releases.** The next pre-release bumps only the suffix
+(`2.0.0-rc1` → `2.0.0-rc2`, or `2.0.0-beta3` → `2.0.0-rc1`). Promoting a
+release candidate means writing the bare version (`2.0.0-rc2` → `2.0.0`) and
+releasing it the normal way; its code is whatever is on `main` then, so check
+nothing landed after the last candidate that shouldn't ship. A pre-release goes
+on the release branch of its own major number, like any other release: the
+first `2.0.0-alpha1` creates `release/<pkg>-v2.x`.
+
 ## 1. Confirm `main` is ready to release
 
 - `git status --porcelain` must be empty. If not, stop and ask whether to
@@ -45,7 +77,8 @@ Below, `<pkg>` is that name.
   expected — they're what's about to be released — but confirm that's really
   what the user wants shipped, e.g. with `git log origin/main..main`.
 - Find the package's last release tag with
-  `git tag --list '<pkg>-v*' --sort=-v:refname | head -1`, and read
+  `git -c versionsort.suffix=- tag --list '<pkg>-v*' --sort=-v:refname | head -1`
+  (without `versionsort.suffix`, git sorts `1.0.0-rc2` above `1.0.0`), and read
   `git log <that tag>..main -- packages/<pkg>` as a sanity check that this
   package has actually changed. Commits to other packages don't count.
 
@@ -90,8 +123,7 @@ output of each; don't chain them or pipe them through anything that hides it.
   and naming the branch explicitly so the tag can't attach to whatever happens
   to be checked out. Match the message convention of the existing tags; a repo
   with none yet has its convention set by the first one.
-- A pre-release takes a suffix after the version: `<pkg>-vX.Y.Z-rc1`. The
-  workflow publishes it as a pre-release and leaves `versions.txt` alone.
+- A pre-release takes its suffix in the tag too: `<pkg>-v2.0.0-rc2`.
 - Verify with `git branch --contains <pkg>-vX.Y.Z`; it must list
   `release/<pkg>-vX.x`.
 - Confirm, then `git push origin <pkg>-vX.Y.Z`. This is the step that fires
@@ -103,6 +135,6 @@ output of each; don't chain them or pipe them through anything that hides it.
   and, once it finishes, the published release
   (`https://github.com/<owner>/<repo>/releases/tag/<pkg>-vX.Y.Z`). Derive
   `<owner>/<repo>` from `git remote get-url origin`.
-- For a stable release, check the run's last step reported
-  `versions.txt now lists <pkg> X.Y.Z`. Until it does, installs and update
-  checks still see the previous version.
+- Check the run's last step reported `versions.txt now lists <pkg> ...` with
+  the new version in it. Until it does, installs and update checks still see
+  the previous version.

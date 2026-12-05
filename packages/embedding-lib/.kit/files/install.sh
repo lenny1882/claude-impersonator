@@ -35,7 +35,7 @@ ok()   { printf '  ok    %s\n' "$*"; }
 warn() { printf '  warn  %s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 
-FILES=(); DIRS=(); STATE_DIRS=(); REGISTRATIONS=()
+FILES=(); DIRS=(); STATE_DIRS=(); REGISTRATIONS=(); REQUIRES=(); MOD=""
 # shellcheck source=manifest.sh
 . "$REPO/manifest.sh"
 
@@ -43,13 +43,32 @@ say "== $PKG v$VERSION"
 say "   repo: $REPO"
 
 step "Checking prerequisites"
+# jq for every package, claude for a mod, and whatever the manifest's REQUIRES
+# lists for the package's own scripts.
+need=(jq)
+[ -n "$MOD" ] && need+=(claude)
+need+=(${REQUIRES[@]+"${REQUIRES[@]}"})
 missing=()
-for c in jq; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
+for c in "${need[@]}"; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
 if [ "${#missing[@]}" -gt 0 ]; then
-  say "  Missing: ${missing[*]} — install and re-run: sudo apt install ${missing[*]}"
+  say "  Missing: ${missing[*]} — install them and re-run."
   exit 1
 fi
-ok "jq present"
+ok "${need[*]} present"
+
+# A mod is registered with Claude Code's plugin system, which keeps its record
+# in Claude Code's config directory. A CLAUDE_DIR other than ~/.claude (the
+# tests set one) is that directory, so the claude commands below never touch
+# the real one.
+if [ -n "$MOD" ]; then
+  [ "$CLAUDE_DIR" = "$HOME/.claude" ] || export CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
+  MOD_ID="$MOD@$MARKETPLACE"
+  mod_listed() { claude plugin list --json 2>/dev/null | jq -e --arg id "$MOD_ID" 'any(.[]; .id == $id)' >/dev/null; }
+  mod_folder() { claude plugin list --json 2>/dev/null | jq -r --arg id "$MOD_ID" 'first(.[] | select(.id == $id) | .readFromFolder // empty)'; }
+  market_path() { claude plugin marketplace list --json 2>/dev/null | jq -r --arg m "$MARKETPLACE" 'first(.[] | select(.name == $m) | .path // empty)'; }
+  [ -f "$REPO/$PLUGIN_DIR/.claude-plugin/plugin.json" ] || {
+    say "  $REPO/$PLUGIN_DIR/.claude-plugin/plugin.json is missing — this is not a whole mod."; exit 1; }
+fi
 
 # GSD's session-start migration deletes any hook whose command contains "gsd-",
 # which once made a registration vanish between sessions with no error.
@@ -70,6 +89,7 @@ MODE=install
 for entry in ${FILES[@]+"${FILES[@]}"} ${DIRS[@]+"${DIRS[@]}"}; do
   if [ -e "${entry#*:}" ] || [ -L "${entry#*:}" ]; then MODE=reinstall; break; fi
 done
+[ -n "$MOD" ] && mod_listed && MODE=reinstall
 
 # install_failed runs when the install stops after pre_install — a failing
 # post_install or verify_probe, a missing file, settings.json that will not
@@ -143,6 +163,50 @@ if [ "$DRY" -eq 0 ]; then
     if [ "$LINK" -eq 1 ]; then ln -s "$REPO/lib/update-check.sh" "$LIB_DIR/update-check.sh"
     else cp "$REPO/lib/update-check.sh" "$LIB_DIR/update-check.sh"; fi
     chmod +x "$LIB_DIR/update-check.sh"; ok "$LIB_DIR/update-check.sh"
+  fi
+fi
+
+# A mod: this directory becomes a marketplace of one, listing plugin/ by a
+# relative path, which is what makes Claude Code read the plugin from here
+# rather than from a copy. A marketplace of this name added from another
+# directory (an install that has since moved) is replaced.
+if [ -n "$MOD" ]; then
+  step "Registering the plugin with Claude Code"
+  if [ "$DRY" -eq 1 ]; then
+    say "  would write $REPO/.claude-plugin/marketplace.json"
+    say "  would run: claude plugin marketplace add $REPO"
+    say "  would run: claude plugin install $MOD_ID --scope user"
+  else
+    mkdir -p "$REPO/.claude-plugin"; clog=$(mktemp)
+    jq -n --arg m "$MARKETPLACE" --arg p "$MOD" --arg src "./$PLUGIN_DIR" \
+      '{ name: $m, owner: { name: $m }, plugins: [{ name: $p, source: $src }] }' \
+      > "$REPO/.claude-plugin/marketplace.json"
+    ok "$REPO/.claude-plugin/marketplace.json"
+    have=$(market_path)
+    if [ -n "$have" ] && [ "$have" != "$REPO" ]; then
+      claude plugin marketplace remove "$MARKETPLACE" >"$clog" 2>&1 || {
+        say "  could not remove marketplace $MARKETPLACE (at $have):"; sed 's/^/    /' "$clog"
+        REASON="claude plugin marketplace remove failed"; exit 1; }
+      ok "marketplace $MARKETPLACE was at $have — removed"
+      have=""
+    fi
+    if [ -z "$have" ]; then
+      claude plugin marketplace add "$REPO" >"$clog" 2>&1 || {
+        say "  claude plugin marketplace add failed:"; sed 's/^/    /' "$clog"
+        REASON="claude plugin marketplace add failed"; exit 1; }
+      ok "marketplace $MARKETPLACE added"
+    else
+      ok "marketplace $MARKETPLACE already added"
+    fi
+    if mod_listed; then
+      ok "$MOD_ID already installed"
+    else
+      claude plugin install "$MOD_ID" --scope user >"$clog" 2>&1 || {
+        say "  claude plugin install failed:"; sed 's/^/    /' "$clog"
+        REASON="claude plugin install failed"; exit 1; }
+      ok "$MOD_ID installed (user scope)"
+    fi
+    rm -f "$clog"
   fi
 fi
 
@@ -244,6 +308,12 @@ step "Verifying"
 for entry in ${FILES[@]+"${FILES[@]}"} ${DIRS[@]+"${DIRS[@]}"}; do
   [ -e "${entry#*:}" ] && ok "${entry#*:}" || { warn "missing ${entry#*:}"; fail=1; REASON="${REASON:-missing ${entry#*:}}"; }
 done
+if [ -n "$MOD" ]; then
+  got=$(mod_folder)
+  if [ "$got" = "$REPO/$PLUGIN_DIR" ]; then ok "$MOD_ID is read from $got"
+  else warn "$MOD_ID is read from '${got:-nowhere}', not $REPO/$PLUGIN_DIR"; fail=1
+       REASON="${REASON:-the plugin is not read from this directory}"; fi
+fi
 if declare -F verify_probe >/dev/null; then
   if verify_probe; then ok "it does what it is supposed to"
   else warn "the probe in manifest.sh failed — it installed, but does not work"; fail=1
@@ -251,7 +321,9 @@ if declare -F verify_probe >/dev/null; then
 fi
 
 say
-if [ "$fail" -eq 0 ]; then
+if [ "$fail" -eq 0 ] && [ -n "$MOD" ]; then
+  say "Done. A new session loads $MOD; one already running picks it up with /reload-plugins."
+elif [ "$fail" -eq 0 ]; then
   say "Done. If Claude Code is already running, /hooks forces a settings reload."
 else
   say "Finished with problems — see the warnings above."

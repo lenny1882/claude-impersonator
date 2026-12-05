@@ -29,3 +29,7 @@ packages/voice-decision-pipeline/pylib/vdp/data/WORDS-LICENCE.txt
 
 # Python bytecode
 __pycache__/
+
+# A mod's install.sh writes this, naming plugin/ as the marketplace's one
+# plugin; it is made per install, never committed.
+**/.claude-plugin/marketplace.json

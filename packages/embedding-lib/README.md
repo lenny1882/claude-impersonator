@@ -86,11 +86,15 @@ already covers every version in it.
 
 ## Update
 
-    ./update.sh            check, ask, upgrade, reinstall
-    ./update.sh --check    report what is available and stop
+    ./update.sh                  check, ask, upgrade, reinstall
+    ./update.sh --check          report what is available and stop
+    ./update.sh --pre            follow pre-releases (1.3.0-rc2) from now on
+    ./update.sh --stable         go back to stable releases only
+    ./update.sh --version 1.2.0  install exactly that release, older or newer
 
-Reads this package's line in `versions.txt`, so pre-releases, and releases of
-the other packages in the repo, are never offered. A release that changes the
+Reads this package's line in `versions.txt`, so releases of the other
+packages in the repo are never offered, and pre-releases only once `--pre` has
+been run on this install; the update notice follows the same setting. A release that changes the
 bundled Python or the lock rebuilds the environment at install, and changes
 `identity()`, so the pipeline re-embeds before the runtimes use the index
 again.
