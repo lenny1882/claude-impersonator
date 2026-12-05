@@ -262,17 +262,18 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    sample's units, 4 a call. `decisions extract --second`: Opus 5.5 reads
    them all again, blind. A usage limit stops either cleanly (exit 6); the
    same command resumes. Once both have read everything, the sample of 60
-   disagreements and the case check of 120 are drawn (`--new-sample` draws
+   decisions the passes read differently and the case check of 120 are drawn (`--new-sample` draws
    them afresh).
-4. On the review page: the disagreements, graded decision by decision. Only
-   your decisions count. Each card shows only what the passes read
+4. On the review page: the disagreements, one decision a card. Only
+   your decisions count. Each card shows one decision the passes read
    differently: a decision both list, with the fields they read differently
    side by side (A is right, B is right, Neither is right, or Not your
    decision), or a decision one side alone lists (your decision as stated, a
    decision not yours, or not a decision); then the quoted messages with the
-   quotes marked and two messages either side cut to 300 characters.
-   Decisions both read the same are folded away and the whole stretch is a
-   click away. Then the case check: each case with the message its quote
+   quotes marked and two messages either side cut to 300 characters; the
+   whole stretch is a click away. The passes' decisions are matched by their
+   questions and choices, never by quotes or the order they were listed in,
+   and an outcome kept against unknown is no difference. Then the case check: each case with the message its quote
    comes from (quote marked) and two messages either side cut to 300
    characters, the whole stretch a click away; a case graded out on the
    disagreement page needs no answer. More than 6 wrong fails: the prompt is
