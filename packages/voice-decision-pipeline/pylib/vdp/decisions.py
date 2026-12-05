@@ -401,7 +401,7 @@ PASSES = {"first": "extract_first", "second": "extract_second"}
 COMPARED = ("choice", "kind", "origin", "ending", "decided_by", "from", "outcome", "recommended")
 CHECK_SIZE = 120
 CHECK_MAX_WRONG = 6
-DISAGREE_SAMPLE = 60
+DISAGREE_SAMPLE = 60  # decisions, not units
 CATCH_BAR = 0.95
 SURE = 0.95
 
@@ -526,7 +526,8 @@ def short(case):
 
 # Two choices are the same choice unless they share almost no words: under
 # CHOICE_ALIKE_AT word overlap (Dice, over content words with plain endings
-# cut): rewordings of one choice share more words than that.
+# cut and a doubled last letter made single, so "deferred" and "defer" are
+# one word): rewordings of one choice share more words than that.
 CHOICE_ALIKE_AT = 0.1
 _CHOICE_STOP = set("the a an to of and or in for on at by with as is it its be this that from into then than "
                    "not no do does did was were are has have had will would should can could just only all any "
@@ -542,16 +543,29 @@ def _choice_words(t):
             if len(w) > 4 and w.endswith(suf):
                 w = w[:-len(suf)]
                 break
+        if len(w) > 2 and w[-1] == w[-2]:
+            w = w[:-1]
         out.add(w)
     return frozenset(out)
 
 
+# An outcome read as kept by one pass and unknown by the other is not a
+# disagreement: both say nothing in the stretch undid it.
+_OUTCOME_ALIKE = {"kept", "unknown"}
+
+
+def _dice(a, b):
+    return 2 * len(a & b) / (len(a) + len(b)) if a and b else 0.0
+
+
 def _alike(k, a, b):
+    if k == "outcome":
+        return a == b or {a, b} == _OUTCOME_ALIKE
     if k != "choice":
         return a == b
     if not a and not b:
         return True
-    return 2 * len(a & b) / (len(a) + len(b)) >= CHOICE_ALIKE_AT
+    return _dice(a, b) >= CHOICE_ALIKE_AT
 
 
 def differ(x, y):
@@ -560,21 +574,13 @@ def differ(x, y):
     return [k for k in COMPARED if not _alike(k, a[k], b[k])]
 
 
-def _key(case):
-    return (case["kind"], case["question"].lower())
-
-
 def compare(a, b):
     """Where two passes' readings of a unit differ: [field] (empty when they
-    agree). Cases are paired in order of kind and question."""
+    agree), "decision" where only one found any, "found" where one found a
+    decision the other didn't. Cases are paired as items pairs them."""
     if bool(a) != bool(b):
         return ["decision"]
-    if len(a) != len(b):
-        return ["count"]
-    out = []
-    for x, y in zip(sorted(a, key=_key), sorted(b, key=_key)):
-        out += [k for k in differ(x, y) if k not in out]
-    return out
+    return list(dict.fromkeys(item_fields(a, b)))
 
 
 def disagreements():
@@ -593,49 +599,116 @@ def grades_file():
     return path("disagreement-grades.json")
 
 
+def _open_items(u, f, s):
+    """The decisions of one unit the two passes read differently."""
+    fc, sc = (f.get(u) or {}).get("decisions", []), (s.get(u) or {}).get("decisions", [])
+    return fc, sc, [it for it in items(fc, sc) if not it["same"]]
+
+
+def _draw(rnd, keep, f, s):
+    """keep, then decisions read differently up to DISAGREE_SAMPLE, spread
+    over sources in turn, one a unit until every unit has given one."""
+    held = {tuple(k) for k in keep}
+    by = defaultdict(list)
+    for d in disagreements():
+        by[d["source"]].append(d["unit"])
+    pools = {}
+    for src, us in by.items():
+        us.sort()
+        rnd.shuffle(us)
+        rows = []
+        for u in us:
+            its = [it["key"] for it in _open_items(u, f, s)[2] if (u, it["key"]) not in held]
+            rnd.shuffle(its)
+            rows.append([(u, k) for k in its])
+        # One a unit first, then the units' next ones.
+        pools[src] = [r[n] for n in range(max((len(r) for r in rows), default=0)) for r in rows if n < len(r)]
+        pools[src].reverse()
+    out = [list(k) for k in keep]
+    seen_units = {k[0] for k in keep}
+    while len(out) < DISAGREE_SAMPLE and any(pools.values()):
+        for src in sorted(pools):
+            if not pools[src] or len(out) >= DISAGREE_SAMPLE:
+                continue
+            # A unit already in the sample gives another only once no other unit can.
+            pick = next((i for i in range(len(pools[src]) - 1, -1, -1) if pools[src][i][0] not in seen_units),
+                        len(pools[src]) - 1)
+            u, k = pools[src].pop(pick)
+            out.append([u, k])
+            seen_units.add(u)
+    return out
+
+
+def _standing(cur, f, s):
+    """[[unit, key]] of the grades in cur still standing, sampled order kept."""
+    per = (cur or {}).get("items", {})
+    order = [tuple(x) for x in (cur or {}).get("decisions", [])] + [(u, None) for u in (cur or {}).get("ids", [])]
+    out = []
+    for u, only in order:
+        if u not in per:
+            continue
+        fc, sc, its = _open_items(u, f, s)
+        for it in its:
+            g = _grade(per[u], it["key"])
+            if (only in (None, it["key"]) and g.get("sig") == _sig(fc, sc, it)
+                    and [u, it["key"]] not in out):
+                out.append([u, it["key"]])
+    return out
+
+
 def draw_disagreements(new=False):
-    """The owner's sample of disagreements, spread over sources, drawn once a
-    round, and again when the prompt has changed and no grade stands (a
-    grade stands only with the cases it was given against). The round drawn
-    before is kept under "earlier"."""
+    """The owner's sample of disagreements: DISAGREE_SAMPLE decisions the two
+    passes read differently, each graded on its own page card, spread over
+    sources, drawn once a round, and again when the prompt has changed and
+    no grade stands (a grade stands only with the cases it was given
+    against). A sample drawn as whole units is redrawn as decisions, its
+    standing grades kept in it. The round drawn before is kept under
+    "earlier"."""
     cur = state.read_json(grades_file(), None)
-    standing = any(isinstance(g, dict) and g.get("sig") for u in (cur or {}).get("items", {}).values()
-                   for g in u.values())
-    if cur and not new and (cur.get("prompt") == prompt_version() or standing):
+    f, s = read_pass("first"), read_pass("second")
+    # Standing grades stay in the sample unless a new one was asked for.
+    keep = _standing(cur, f, s) if cur and not new else []
+    if cur and not new and "decisions" in cur and (cur.get("prompt") == prompt_version() or keep):
         return cur
     new = new or bool(cur)
-    ds = disagreements()
-    by = defaultdict(list)
-    for d in ds:
-        by[d["source"]].append(d["unit"])
     rnd = random.Random(f"decisions-disagree-{(cur or {}).get('round', 0) + 1}")
-    for v in by.values():
-        v.sort()
-        rnd.shuffle(v)
-    ids = []
-    while len(ids) < DISAGREE_SAMPLE and any(by.values()):
-        for k in sorted(by):
-            if by[k] and len(ids) < DISAGREE_SAMPLE:
-                ids.append(by[k].pop())
-    d = {"round": (cur or {}).get("round", 0) + 1, "prompt": prompt_version(), "ids": ids,
-         "answers": (cur or {}).get("answers", {}) if not new else {},
-         "earlier": ((cur or {}).get("earlier", []) + [cur]) if (cur and new) else (cur or {}).get("earlier", [])}
+    picks = _draw(rnd, keep, f, s)
+    d = {"round": (cur or {}).get("round", 0) + 1, "prompt": prompt_version(), "decisions": picks,
+         "ids": list(dict.fromkeys(u for u, _ in picks)),
+         "items": {u: {k: g for k, g in gs.items() if [u, k] in picks}
+                   for u, gs in (cur or {}).get("items", {}).items() if any(x[0] == u for x in picks)},
+         "earlier": ((cur or {}).get("earlier", []) + [cur]) if cur else []}
+    d["items"] = {u: g for u, g in d["items"].items() if g}
     state.write_json(grades_file(), d)
     return d
 
 
-PAIR_AT = 0.45  # how alike two cases' questions or quotes are to count as the same decision
+def sampled():
+    """The disagreement sample as decisions: (grades file, [[unit, key]]),
+    a sample drawn as whole units redrawn as decisions first."""
+    d = state.read_json(grades_file(), None)
+    if d and "decisions" not in d and d.get("ids"):
+        d = draw_disagreements()
+    return d or {}, [list(x) for x in (d or {}).get("decisions", [])]
+
+
+PAIR_AT = 0.45  # how alike two cases' questions, or question and choice words, are to count as the same decision
 
 
 def _norm(t):
     return " ".join((t or "").lower().split())
 
 
+def _decision_words(c):
+    return _choice_words(f"{c.get('question') or ''} {c.get('choice') or ''}")
+
+
 def _sim(a, b):
+    """How alike two cases are as decisions: their questions' wording, or the
+    words of question and choice together. Not the quotes: in one thread or
+    pull request, quotes from one comment pull unrelated decisions together."""
     r = difflib.SequenceMatcher(None, _norm(a.get("question")), _norm(b.get("question"))).ratio()
-    if a.get("quote") and b.get("quote"):
-        r = max(r, difflib.SequenceMatcher(None, _norm(a["quote"]), _norm(b["quote"])).ratio())
-    return r
+    return max(r, _dice(_decision_words(a), _decision_words(b)))
 
 
 def pair(a, b):
@@ -659,14 +732,8 @@ def items(fc, sc):
     pass's), each graded on its own: [{key, first, second, same}], first and
     second the case's index in that reading or None where only the other
     found it; same where both read it alike. Pairs are found by how alike
-    the questions or quotes are; where that finds no difference, by the
-    comparison's own pairing (kind, then question)."""
+    the decisions are (_sim), never by the order either pass listed them in."""
     pairs, of, os_ = pair(fc, sc)
-    if not compare(fc, sc) or (all(not differ(fc[i], sc[j]) for i, j in pairs) and not of and not os_):
-        # Readings the comparison finds alike are alike decision by decision.
-        ia = sorted(range(len(fc)), key=lambda i: _key(fc[i]))
-        ib = sorted(range(len(sc)), key=lambda j: _key(sc[j]))
-        pairs, of, os_ = sorted(zip(ia, ib)), [], []
     out = [{"key": f"{i}:{j}", "first": i, "second": j, "same": not differ(fc[i], sc[j])} for i, j in pairs]
     out += [{"key": f"{i}:-", "first": i, "second": None, "same": False} for i in of]
     out += [{"key": f"-:{j}", "first": None, "second": j, "same": False} for j in os_]
@@ -745,10 +812,10 @@ def final():
 
 
 def grade(unit, key, pick):
-    """Record the owner's grade for one decision of a sampled disagreement,
+    """Record the owner's grade for one decision of the disagreement sample,
     with the two cases it was given against."""
-    d = state.read_json(grades_file(), None) or {}
-    if unit not in d.get("ids", []):
+    d, picks = sampled()
+    if [unit, key] not in picks:
         raise ValueError("not in the disagreement sample")
     fc = (read_pass("first").get(unit) or {}).get("decisions", [])
     sc = (read_pass("second").get(unit) or {}).get("decisions", [])
@@ -774,28 +841,30 @@ def unit_grades(fc, sc, per_unit):
 
 def grades_result():
     """How the graded decisions went, by pass: {total, graded, first, second,
-    neither, notmine, only: {first: {mine, notmine, no}, second: {...}}}."""
-    d = state.read_json(grades_file(), None) or {}
+    neither, notmine, only: {first: {mine, notmine, no}, second: {...}}}. A
+    sampled decision whose unit has since been read alike counts for
+    nothing."""
+    d, picks = sampled()
     f, s = read_pass("first"), read_pass("second")
     per = d.get("items", {})
     out = {"total": 0, "graded": 0, "first": 0, "second": 0, "neither": 0, "notmine": 0,
            "only": {w: {p: 0 for p in ONE_PICKS} for w in ("first", "second")}}
-    for u in d.get("ids", []):
+    for u, key in picks:
         if u not in f or u not in s:
             continue
         fc, sc = f[u]["decisions"], s[u]["decisions"]
-        for it in items(fc, sc):
-            if it["same"]:
-                continue
-            out["total"] += 1
-            g = _grade(per.get(u), it["key"])
-            if not g.get("sig") or g["sig"] != _sig(fc, sc, it):
-                continue
-            out["graded"] += 1
-            if it["first"] is not None and it["second"] is not None:
-                out[g["pick"]] += 1
-            else:
-                out["only"]["first" if it["first"] is not None else "second"][g["pick"]] += 1
+        it = next((x for x in items(fc, sc) if x["key"] == key and not x["same"]), None)
+        if not it:
+            continue
+        out["total"] += 1
+        g = _grade(per.get(u), key)
+        if not g.get("sig") or g["sig"] != _sig(fc, sc, it):
+            continue
+        out["graded"] += 1
+        if it["first"] is not None and it["second"] is not None:
+            out[g["pick"]] += 1
+        else:
+            out["only"]["first" if it["first"] is not None else "second"][g["pick"]] += 1
     return out
 
 
