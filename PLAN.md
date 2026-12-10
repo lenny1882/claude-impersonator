@@ -957,30 +957,39 @@ plan text lives and which event marks it final:
     rates, the case check and the catch rate all measure one definition.
     The catch rate is measured again from that reading before the filter
     is widened.
+- Nothing in a GSD record is the owner's unless the record cites the
+  owner's own answer in that decision's bullet ("user decision",
+  "user-approved", "the user chose"), or the decision is tied to the
+  owner's answer in its phase's discuss-session transcript. Everything else
+  in a GSD record (`CONTEXT.md`, `STATE.md` or `SUMMARY.md`, a "Claude's
+  Discretion" section included) is attributed to no one: the planner, the
+  executor or an inference may have written it, so it is no evidence of the
+  owner's until confirmed in a review session.
 - Rules 1–3 deviation entries in GSD `SUMMARY.md` files are the executor's
-  decisions made alone, never the owner's evidence: each is a case marked
-  so, listed in the review session's Decisions tab for the owner to agree
-  with or overrule. An overrule is the owner's evidence against what the
-  executor did; an agreement is weak evidence. Rule 4 entries count as the
-  owner's, with the answer from the question store.
-- A GSD `CONTEXT.md` decision's origin comes from its discuss session in the
-  transcripts, found by project and by time before the file was written,
-  and the AskUserQuestion it came from, matched by wording: answered one by
-  one or overridden is the owner's; accepted in bulk, auto mode, an
-  infrastructure skip or Claude's Discretion is weak; with no session found
-  it is weak until confirmed in a review session. The match has to find
-  the session for most `CONTEXT.md` decisions, not only those whose title
-  shares a third of its words with a question.
+  decisions made alone: each is a case marked so, listed in the review
+  session's Decisions tab for the owner to agree with or overrule. An
+  overrule is the owner's evidence against what the executor did; an
+  agreement is weak evidence. A Rule 4 entry is the owner's only under the
+  rule above, or with the answer from the question store.
+- A `CONTEXT.md` or `STATE.md` decision's discuss session is the transcript
+  session in which the owner ran `discuss-phase` for its phase number (from
+  the phase folder, or the phase a `STATE.md` line names), before the record
+  was written, in the record's repo or in a worktree whose name shares at
+  least two words with the phase folder's. The owner's answers in it, to
+  AskUserQuestion questions, to numbered lettered questions answered by
+  code ("1a, 2b"), and to a question ending Claude's reply, are its
+  exchanges. A decision is tied to an exchange by a model call that names
+  the exchange and quotes the owner's answer; the tie counts only where the
+  quote is in that answer word for word. Word overlap alone never ties
+  one: questions in one phase share too many words.
 - Reasons never stated are inferred, tagged "inferred", and count once
   confirmed in a review session.
 - Decisions relayed from someone else (a client's or manager's call) are
   tagged with who they came from and kept as constraints for that client or
   project; where the owner agreed, they also count as the owner's.
-- Written records are weighted by origin: answers given or overridden one by
-  one count as the owner's; recommendations accepted in bulk, and context
-  written by infrastructure skips, are weak evidence until confirmed. Origin
-  needs the transcript's AskUserQuestion answers, because `CONTEXT.md`
-  records only the final answer.
+- A GSD decision tied to the owner's answer is weighted by that answer's
+  origin like any other case (§4.10): answered one by one or overridden
+  counts in full; a recommendation accepted in bulk is an approval.
 - A "You decide" answer is a delegation: it counts towards no principle;
   what Claude then chose is weak evidence until confirmed.
 - What Claude recommended: in an AskUserQuestion, the option labelled
@@ -1638,12 +1647,15 @@ says otherwise.
    extraction prompt with §4.9's scope, message types and kinds is in the
    state's settings and approved on the review page before the pipeline
    release with §4.9's GSD rule and discuss-session match, because that
-   release ships the approved prompt as the code's default (the prompt
-   itself needs no release). Both passes read every unit under the approved
+   release ships the approved prompt's rules as the code's default (the
+   prompt itself needs no release). That release adds the GSD reconcile prompt to
+   what is approved, so the prompt is approved again once it is installed,
+   before any pass reads. Both passes read every unit under the approved
    prompt (`--redo all`) before the disagreement sample and the case check
    are drawn, since a grade holds only against the readings it was given
-   on. The catch rate is measured from that reading, and the filter is
-   widened only if it fails.
+   on; `decisions reconcile` runs after the first pass, since it ties that
+   pass's GSD cases. The catch rate is measured from that reading, and the
+   filter is widened only if it fails.
 3. The decision model in the pipeline: principles, priorities, tech
    positions, client constraints, cases and the agent block (§4.10), then
    validation on the held-back cases, graded by the owner (§4.11).
@@ -1690,15 +1702,17 @@ runs; the changes owed to `claude-package-kit` go to that project.
     These go in only when the prompt changes for another reason (a failed
     case check), not on their own, since a change has both passes read
     again.
-  - The extraction prompt's default in the code matches the approved prompt
-    in the state's `settings.json`, so another machine or a fresh install
-    extracts with the same rules.
+  - The extraction prompt's default in the code holds the approved prompt's
+    rules and fields, with made-up examples: the approved prompt's examples
+    are the owner's own messages, so they stay in the state's
+    `settings.json`, never in the repo.
   - The prompt carries the technical and workflow scope, the sixteen
     message types, kinds `other` (other technical choices) and `workflow`,
     and the case-covers-the-whole-exchange and relayed-call lines above.
   - GSD units are kept out of the disagreement sample and the case check,
-    their owner decided by rule, and the discuss-session match finds most
-    sessions.
+    their owner decided by rule, the discuss session found wherever the
+    transcripts hold it, and each decision tied to the owner's answer by
+    the checked model call (`decisions reconcile`).
 
 ### 8.2 Voice
 

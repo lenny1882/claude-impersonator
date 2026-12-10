@@ -48,6 +48,9 @@ extraction until it is approved. Any change to it, its kinds, its fields or the 
 <h2>The kinds</h2><table>{kinds}</table>
 <h2>The prompt both passes read</h2><pre>{E(p['system'])}</pre>
 <h2>Each stretch</h2><pre>{E(p['unit'])}</pre><h2>After the stretches</h2><pre>{E(p['end'])}</pre>
+<h2>The GSD reconcile prompt</h2><p>Ties a decision read from a GSD record to your answer in its phase's
+discuss session; a tie counts only where the answer it quotes is in that exchange word for word.</p>
+<pre>{E(p['reconcile'])}</pre>
 <h2>The fixed answers</h2><p>ending: {E(', '.join(p['endings']))}<br>origin: {E(', '.join(p['origins']))}<br>
 decided_by: {E(', '.join(p['decided_by']))}<br>outcome: {E(', '.join(p['outcomes']))}</p>
 <p>{'' if ok else "<button onclick=" + chr(34) + "if(confirm('Approve this prompt for decision extraction?'))vpost('/api/decisions/approve',{version:'" + p['version'] + "'}).then(()=>location.reload())" + chr(34) + ">Approve this prompt</button>"}</p>""")

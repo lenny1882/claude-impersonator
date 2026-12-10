@@ -97,6 +97,9 @@ BUILD THE VOICE MODEL (sends anonymised text through claude -p, PLAN §3)
                              pass (Opus); resumes after the last finished batch;
                              --redo reads again the units with a decision of those
                              kinds or whose readings differ on those fields, or all
+  decisions reconcile        tie each GSD decision to your answer in its phase's discuss
+                             session (Sonnet, one call a GSD unit with a session); run
+                             after decisions extract; resumes
   decisions sample-more      add 10% more to the catch-rate sample
   decisions status           passes, disagreements, case check, catch rate (JSON)
   upkeep import <drafts.jsonl>

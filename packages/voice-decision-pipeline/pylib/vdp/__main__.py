@@ -296,6 +296,7 @@ def cmd_decisions(a):
         print(f"prompt {p['version']} ({'approved' if decisions.approved() else 'not approved'})\n")
         print(p["system"])
         print("\nEach stretch:\n" + p["unit"] + "\nAfter the stretches:" + p["end"])
+        print("\nThe GSD reconcile prompt:\n" + p["reconcile"])
         return 0
     if a.step == "units":
         us = decisions.units()
@@ -316,6 +317,9 @@ def cmd_decisions(a):
                 decisions.draw_disagreements(new=a.new_sample)
                 decisions.draw_check(new=a.new_sample)
             return rc
+    if a.step == "reconcile":
+        with state.lock():
+            return decisions.reconcile()
     if a.step == "sample-more":
         with state.lock():
             decisions.sample_more()
@@ -357,8 +361,8 @@ def main(argv=None):
     s = sub.add_parser("upkeep"); s.add_argument("action", choices=["import"]); s.add_argument("file")
     s.set_defaults(f=cmd_upkeep)
     s = sub.add_parser("due"); s.set_defaults(f=cmd_due)
-    s = sub.add_parser("decisions"); s.add_argument("step", choices=["prompt", "units", "extract", "sample-more",
-                                                                    "status"])
+    s = sub.add_parser("decisions"); s.add_argument("step", choices=["prompt", "units", "extract", "reconcile",
+                                                                    "sample-more", "status"])
     s.add_argument("--second", action="store_true", help="extract: the second model's blind pass")
     s.add_argument("--new-sample", action="store_true", help="extract: draw the disagreement sample and case check afresh")
     s.add_argument("--redo", help="extract: read again, under the current prompt, the units with a decision of these "
