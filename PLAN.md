@@ -1041,8 +1041,10 @@ plan text lives and which event marks it final:
   for the records; JSON Lines for anything append-only. Agents reach it only
   through the lookup, which returns only the fields needed to act (id, rule,
   scope, standing, trades-against, last seen), quotes on request.
-  Principles outside the three kinds are kept (`kind: workflow`, how
-  Claude and agents work on the code): they never decide alone, but feed
+  Principles outside the three kinds are kept, as `kind: other` (other
+  technical choices: behaviour, APIs across services, data, infrastructure,
+  CI, release, security, performance) or `kind: workflow` (how Claude and
+  agents work on the code): they never decide alone, but feed
   recommendations and questions.
 
 ### 4.11 Validation
@@ -1051,7 +1053,7 @@ plan text lives and which event marks it final:
   never more than half of a kind's confirmed cases. A kind held back fewer
   than 52 is reported with its count as not tested to the 85% standard (52
   per kind fails a 95% kind no more than 1 time in 20 and catches an 85% kind
-  at least 4 times in 5, exact binomial). `workflow` principles are graded live
+  at least 4 times in 5, exact binomial). `other` and `workflow` principles are graded live
   in shadow, not counted towards the pass.
 - Opus 5.5 predicts each held-back case from the question, options and
   context; Fable 5.2 judges. Outcomes: right, wrong, or refusal. Refusals are
@@ -1692,8 +1694,8 @@ runs; the changes owed to `claude-package-kit` go to that project.
     in the state's `settings.json`, so another machine or a fresh install
     extracts with the same rules.
   - The prompt carries the technical and workflow scope, the sixteen
-    message types, kind `workflow`, and the case-covers-the-whole-exchange
-    and relayed-call lines above.
+    message types, kinds `other` (other technical choices) and `workflow`,
+    and the case-covers-the-whole-exchange and relayed-call lines above.
   - GSD units are kept out of the disagreement sample and the case check,
     their owner decided by rule, and the discuss-session match finds most
     sessions.
