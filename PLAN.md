@@ -848,10 +848,48 @@ plan text lives and which event marks it final:
 - A case starts only from the owner's own messages; other people's are read
   as context around it. A decision someone else made becomes a case only
   where the owner acted on it or passed it on.
-- An instruction or review comment from the owner is a decision when the
-  stretch shows another way it could have gone (the code as written, a plan
-  someone else put, what Claude did); one with no other way in sight
-  (errands, status, thanks, requests for information) is not. Options are
+- Only technical and workflow decisions are cases: how code is written,
+  structured, tested, built, tooled and released, and how Claude and agents
+  work on it (what is recorded, reviewed or asked). Client arrangements,
+  scheduling, people and business choices are not decisions, however
+  clearly made.
+- Each owner message is read as one or more of sixteen types; only the
+  first four are decisions:
+  1. Decision: the owner says which way something is done where another
+     way is in sight (the code as written, an approach someone put, what
+     Claude did), including a review comment that gives the fix, a coding
+     preference, how the app should behave, and a judgement that settles a
+     choice.
+  2. Approval: the owner's yes to something that sets out how a thing is
+     done (a fix, a design, a plan, a recommended option, a pull request),
+     including a pick from Claude's offered next steps whose item proposes
+     a change.
+  3. Rejection: the owner turns a proposal down, including "Request
+     changes".
+  4. Delegation: the owner hands the choice to someone else.
+  5. Acknowledgement of what someone else already decided or is doing.
+  6. Proposal: a way forward the owner puts, often as a question, without
+     settling it; it is the owner's only where the owner's own later
+     message settles it, and whoever else settles it holds it.
+  7. Query: asking for a fact, a check, a risk or whether something can be
+     done.
+  8. Thinking aloud: options or doubts weighed with no choice reached.
+  9. Instruction with no other way in sight, errands and fallbacks
+     included.
+  10. Standing rule about how Claude works: it belongs in `CLAUDE.md` or a
+      hook, not the decision model. A standing rule about the code is a
+      decision.
+  11. Go-ahead: a yes to the next routine action with no other way put
+      (commit, push, run the test, carry on), or a pick of which task comes
+      first.
+  12. Finding: a bug report, test result or diagnosis that names no fix.
+  13. Complaint about Claude's conduct that names no way the work should go.
+  14. Offer or own plan with no choice of how.
+  15. Explanation, answer, status, a command the owner ran, or a pull
+      request title or change list.
+  16. Social or personal chat.
+  A question dropped unanswered is no decision. An instruction or review
+  comment with no other way in sight is type 9, not type 1. Options are
   only those written in the stretch: a choice with none written ends as the
   owner's own answer and is dictated, and own_pick needs written options.
   An outcome is kept only where later in the stretch shows it carried out
@@ -889,6 +927,11 @@ plan text lives and which event marks it final:
     decision only one pass found, and per kind. A high rate is fixed in the
     prompt, then both passes read again the units with a decision of that
     kind or whose readings differ on that field (`--redo`).
+  - GSD units are in neither the disagreement sample nor the case check: a
+    passage of a planning record can't show whose decision it was. Whose it
+    is comes from the record by rule (below), not from either pass or a
+    grade; grades given on GSD cards are set aside and replaced by cards
+    from other sources.
   - A sample of 60 decisions the two passes read differently is graded by
     the owner, one decision a card with only its own quotes' passage,
     spread over sources and taken one a unit while other units have any
@@ -909,6 +952,11 @@ plan text lives and which event marks it final:
     passes send now; a unit read under an earlier sample step and no longer
     sent counts for nothing. After a prompt change, the disagreement sample
     and the case check are drawn again while no grade or answer stands.
+  - A prompt change that changes what counts as a decision (scope, message
+    types) has both passes read every unit again (`--redo all`), so the
+    rates, the case check and the catch rate all measure one definition.
+    The catch rate is measured again from that reading before the filter
+    is widened.
 - Rules 1–3 deviation entries in GSD `SUMMARY.md` files are the executor's
   decisions made alone, never the owner's evidence: each is a case marked
   so, listed in the review session's Decisions tab for the owner to agree
@@ -920,7 +968,9 @@ plan text lives and which event marks it final:
   and the AskUserQuestion it came from, matched by wording: answered one by
   one or overridden is the owner's; accepted in bulk, auto mode, an
   infrastructure skip or Claude's Discretion is weak; with no session found
-  it is weak until confirmed in a review session.
+  it is weak until confirmed in a review session. The match has to find
+  the session for most `CONTEXT.md` decisions, not only those whose title
+  shares a third of its words with a question.
 - Reasons never stated are inferred, tagged "inferred", and count once
   confirmed in a review session.
 - Decisions relayed from someone else (a client's or manager's call) are
@@ -959,12 +1009,31 @@ plan text lives and which event marks it final:
 - Evidence bar: at least 3 confirmed cases from at least 2 projects or
   sources before an agent may act on a principle alone. Held-back cases
   count from the next rebuild.
+- Cases weigh by how much of the owner's own knowledge they show, strongest
+  first:
+  1. a decision the owner stated outright, including their own answer where
+     options were offered;
+  2. Claude's recommendation changed by the owner, or an option picked
+     against it;
+  3. a rejection, counting against the option rejected;
+  4. a pick from written options where Claude recommended none;
+  5. approval of a colleague's proposal;
+  6. approval of Claude's recommendation;
+  7. GSD decisions with no matched discuss session or accepted in bulk,
+     weak until confirmed;
+  8. none: a delegation, and a reversed case (a counter-case).
+  Only cases at 1–3 meet the evidence bar. Cases at 4–6 support a principle
+  or count against it but never make one alone: they show a preference only
+  among what was put to the owner. A case confirmed
+  in a review session counts at 1.
 - Approval ladder: an approved answer applies to that question only; after
   a second approval, to that project; at three approvals over at least two
   projects, or five within one, it becomes an approved principle used
   everywhere within the kinds. One approved from a single project is marked
   so, and its first use elsewhere is logged. The ladder climbs live; review
-  sessions check and can undo every promotion.
+  sessions check and can undo every promotion. A ladder approval is the
+  owner agreeing to a named principle, so it counts as confirming that
+  principle, unlike an approval read from the corpus.
 - A comment in a plan cannot set aside an approved principle: the agent
   parks a question naming it, and only the owner's answer lets that case
   through.
@@ -972,8 +1041,9 @@ plan text lives and which event marks it final:
   for the records; JSON Lines for anything append-only. Agents reach it only
   through the lookup, which returns only the fields needed to act (id, rule,
   scope, standing, trades-against, last seen), quotes on request.
-  Principles outside the three kinds are kept (`kind: other`): they never
-  decide alone, but feed recommendations and questions.
+  Principles outside the three kinds are kept (`kind: workflow`, how
+  Claude and agents work on the code): they never decide alone, but feed
+  recommendations and questions.
 
 ### 4.11 Validation
 
@@ -981,7 +1051,7 @@ plan text lives and which event marks it final:
   never more than half of a kind's confirmed cases. A kind held back fewer
   than 52 is reported with its count as not tested to the 85% standard (52
   per kind fails a 95% kind no more than 1 time in 20 and catches an 85% kind
-  at least 4 times in 5, exact binomial). `other` principles are graded live
+  at least 4 times in 5, exact binomial). `workflow` principles are graded live
   in shadow, not counted towards the pass.
 - Opus 5.5 predicts each held-back case from the question, options and
   context; Fable 5.2 judges. Outcomes: right, wrong, or refusal. Refusals are
@@ -1612,6 +1682,12 @@ runs; the changes owed to `claude-package-kit` go to that project.
   - The extraction prompt's default in the code matches the approved prompt
     in the state's `settings.json`, so another machine or a fresh install
     extracts with the same rules.
+  - The prompt carries the technical and workflow scope, the sixteen
+    message types, kind `workflow`, and the case-covers-the-whole-exchange
+    and relayed-call lines above.
+  - GSD units are kept out of the disagreement sample and the case check,
+    their owner decided by rule, and the discuss-session match finds most
+    sessions.
 
 ### 8.2 Voice
 
