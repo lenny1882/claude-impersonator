@@ -44,7 +44,8 @@ pool's thresholds and the holdout share in voice-config.json (pool.py).
              review session is due), pairs_max (draft pairs one suggestion
              call reads), system, prompt (the suggestion call's prompts)
   decisions  the extraction prompt (system, with {kinds}; unit, with {n},
-             {source}, {project}, {text}; end, with {n}), kinds {id:
+             {source}, {project}, {text}; end, with {n}), reconcile (the
+             prompt tying a GSD case to its discuss-session answer), kinds {id:
              definition}, filter (regexes picking candidates), correction
              (a regex for an owner's message correcting Claude), after
              (messages read after a transcript candidate), chars (a
@@ -148,6 +149,7 @@ def defaults():
                        "recur_min": upkeep.RECUR_MIN, "due_items": upkeep.DUE_ITEMS, "due_days": upkeep.DUE_DAYS,
                        "pairs_max": upkeep.PAIRS_MAX, "system": upkeep.SYSTEM, "prompt": upkeep.PROMPT},
             "decisions": {"system": decisions.SYSTEM, "unit": decisions.UNIT, "end": decisions.END,
+                          "reconcile": decisions.RECONCILE,
                           "kinds": dict(decisions.KINDS), "filter": list(decisions.FILTER),
                           "correction": decisions.CORRECTION, "after": decisions.AFTER, "chars": decisions.CHARS,
                           "unit_chars": decisions.UNIT_CHARS, "sample_step": decisions.SAMPLE_STEP,
@@ -305,6 +307,7 @@ def _check(d):
     _slots("decisions", "system", de["system"], ["kinds"])
     _slots("decisions", "unit", de["unit"], ["n", "text"])
     _slots("decisions", "end", de["end"], ["n"])
+    _slots("decisions", "reconcile", de["reconcile"], [])
     if not isinstance(de["kinds"], dict) or "other" not in de["kinds"] or not all(
             re.fullmatch(r"[a-z][a-z0-9-]*", k) for k in de["kinds"]):
         _bad("decisions.kinds must map kind ids (lower case, hyphens) to definitions, \"other\" among them")

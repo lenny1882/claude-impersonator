@@ -10,9 +10,12 @@ case:
                the same unit
   slack        a thread, or an unthreaded message with its context window
   bitbucket    a PR's description and comments
-  gsd          one record: a STATE.md decision, a CONTEXT.md decision with
-               its discuss session where one is found, or a SUMMARY.md
-               deviation entry
+  gsd          one record: a STATE.md or CONTEXT.md decision, with the
+               exchanges of its phase's discuss session where the
+               transcripts hold it, or a SUMMARY.md deviation entry; its
+               cases' owner comes from the record by rule (gsd_attribution),
+               and no GSD unit is in the disagreement sample or the case
+               check
 A unit starts only from the owner's own message; everyone else's is context.
 
 Candidates: every GSD record and AskUserQuestion answer; an owner's reply to
@@ -44,8 +47,12 @@ KINDS = {
                        "the interfaces between modules inside one service"),
     "test-approach": ("test approach: what to test, at what level (unit, integration, end-to-end), with which "
                       "tools, and with what test data"),
-    "other": ("anything else: scope, priorities, user-facing behaviour, process, infrastructure and CI, API "
-              "shape across services, dates, a client's wishes"),
+    "other": ("other technical choices: how the app or service behaves for its users, API shape across services, "
+              "data and storage, infrastructure, CI and deployment, how a build is made, versioned and released, "
+              "security and performance"),
+    "workflow": ("workflow: how Claude and agents work on the code: what is recorded and where, what is reviewed or "
+                 "checked before work counts, what is asked or left to them, and how a piece of work is planned "
+                 "and run"),
 }
 
 FILTER = [r"\brather\b", r"\binstead\b", r"\bshould (we|i|it|this)\b", r"\bshall we\b", r"\bor should\b",
@@ -66,39 +73,95 @@ ORIGINS = ("own_pick", "accepted_recommendation", "changed_recommendation", "dic
 DECIDED_BY = ("owner", "client", "manager", "colleague", "executor")
 OUTCOMES = ("kept", "reversed", "unknown")
 
-SYSTEM = """You read stretches of one person's work conversations and find the decisions in them.
-The person is self-01; other names are pseudonyms (colleague-07, client-03, product-04); [code]
-stands for code left out, [url] and [email] for removed details. A stretch is a Claude Code
+SYSTEM = """You read stretches of one person's work conversations and find that person's technical decisions
+in them. The person is self-01; other names are pseudonyms (colleague-07, client-03, product-04);
+[code] stands for code left out, [url] and [email] for removed details. A stretch is a Claude Code
 session, a Slack thread, a Bitbucket pull request or a GSD planning record.
 
-A decision is a choice between ways of doing something that self-01 made, accepted, asked for,
-turned down, delegated, or passed on from someone else. Questions that were dropped unanswered
-count too, with no choice. Plain instructions with no alternative in sight ("run the tests")
-are not decisions. One stretch can hold several decisions, or none.
+Only self-01's technical and workflow decisions count: how code is written, structured, tested,
+built, tooled and released, how the software behaves, and how Claude and agents work on the code
+(what is recorded, reviewed, checked or asked). Client arrangements, scheduling, who does what,
+hiring, money and business choices are not decisions, however clearly made: "book the demo for
+Tuesday" is not one. Handing a build to someone is an arrangement; how a build is made,
+versioned, signed or shipped is technical.
+
+Read each of self-01's messages as one or more of these types. Only types 1 to 4 are decisions.
+1. Decision: self-01 says which way something is done where another way is in sight: the code as
+   written, an approach someone put, what Claude did or proposed. A review comment that gives the
+   fix ("This check is the wrong way round", "This needs the env prefix"), a coding preference ("keep to
+   the file's quote style"), how the app should behave ("The banner should
+   only show for signed-in users"), a judgement that settles a choice ("A lock
+   is too much overhead here"), and "Yes, cache it" are decisions.
+2. Approval: self-01's yes to something that sets out how a thing is done: a fix, a design, a plan,
+   Claude's recommended option, a colleague's proposal, a pull request. "y", "Do all three", "Plan
+   looks good", "Yes please", "Fine, as long as the tests pass". A pick from
+   Claude's offered next steps is an approval only when the item picked proposes a change of how
+   something is done ("Drop the cache layer and read straight from the API").
+3. Rejection: self-01 turns a proposal down or pushes back on it, including setting a pull request
+   to "Request changes". "Not keen on a second endpoint for this".
+4. Delegation: self-01 hands the choice to someone else. "Your call."
+5. Acknowledgement of what someone else already decided or is already doing: "Sure thing.",
+   "Fair enough.", "Thanks". Their decision, with no part from self-01: left out.
+6. Proposal: a way forward self-01 puts without settling it, often as a question ("Shall we move
+   the cache to Redis?", "Worth splitting this service?"). It is self-01's decision only where
+   self-01's own later message settles it; settled by someone else it is theirs, and counts only where self-01 then acts on it.
+7. Query: asking for a fact, a check, a risk or whether something can be done ("is there a chance
+   the old value is still cached?", "Just checking the spacing on that row"). Not a decision, even where it hints at what self-01 would prefer.
+8. Thinking aloud: options or doubts weighed with no choice reached ("Not sure yet, needs more
+   thought", "I'd be wary of promising that works").
+9. Instruction with no other way in sight: an errand, a request, a fallback ("please can you remove
+   the debug banner", "Can everyone test this today", "If that fails, follow the build doc"). An instruction is type 1 only where the stretch shows another way it could
+   have gone.
+10. Standing rule about how Claude works or talks ("always run the linter first", "write
+    commit messages in the imperative"): not a decision. A standing rule about the code is type 1.
+11. Go-ahead: a yes to the next routine action with no other way put ("go ahead", "ship it", "yes,
+    run them"), or a pick of which offered task comes first.
+12. Finding: a bug report, test result or diagnosis that names no fix ("Merge conflict", "This logic
+    looks wrong", "it ignores the flag").
+13. Complaint about Claude's conduct that names no way the work should go.
+14. Offer or own plan with no choice of how ("I can take that one").
+15. Explanation, answer, status, a command self-01 ran, or a pull request title or change list.
+16. Social or personal chat.
+A question dropped unanswered is no decision.
+
+A decision covers the whole exchange, from the question to where it is settled or dropped, across
+as many messages as that takes; give it once. One stretch can hold several decisions, or none.
+Someone else's decision counts only where self-01's message acts on it or passes it on; one
+self-01 takes no part in, or only acknowledges, is left out.
 
 For each decision give:
 - question: what was being decided, in a short neutral sentence
-- options_offered: the options as first put, word for word where they were listed
-- options_added: options that came up later in the discussion
+- options_offered: the options written in the stretch before the choice, word for word where they
+  were listed; [] where none were written. Never make up options nobody put
+- options_added: options written in the stretch after the first ones, else []
 - recommended_first, recommended_last: the option Claude recommended at first and at the end,
   or "" for none. In a Claude Code question an option labelled "(Recommended)" is the
   recommendation; in Claude's prose, judge from what it says, and give "" where it recommended
-  nothing
-- ending: option (one offered option), combined (several), added_option (one that came up
-  later), own_answer (self-01's own answer, not among the options), none (no choice was made)
-- choice: what was chosen, in a short sentence, or "" for none
-- origin: own_pick (self-01 picked it), accepted_recommendation (self-01 took Claude's final
-  recommendation), changed_recommendation (self-01's pushback changed Claude's recommendation),
-  dictated (self-01 said what they wanted outright), delegated ("you decide"), executor (a GSD
+  nothing. A colleague's proposal is not a recommendation: give ""
+- ending: option (one of options_offered), combined (several of them), added_option (one of
+  options_added), own_answer (anything else, including every choice where no options were
+  written), none (no choice was made)
+- choice: what was chosen, in a short sentence, or "" for none; for a rejection, what was turned
+  down and what was asked for instead, if anything
+- origin: own_pick (self-01 picked one of the written options, with no recommendation from
+  Claude or against it), accepted_recommendation (an approval: self-01 took Claude's final
+  recommendation or approved a colleague's proposal), changed_recommendation (self-01's pushback
+  changed Claude's recommendation), dictated (a decision or rejection self-01 stated with no
+  options written, including a review comment), delegated (a delegation), executor (a GSD
   executor decided alone)
 - decided_by: owner, client, manager, colleague or executor: whose call it was; a client's or
-  manager's call self-01 only passed on is theirs
-- from: the pseudonym of who decided when it wasn't self-01, else ""
+  manager's call self-01 only passed on is theirs, and one self-01 agreed with in their own words
+  stays theirs, with that agreement said in reason
+- from: the pseudonym of who decided, or whose proposal self-01 approved, when it wasn't self-01,
+  else ""
 - reason: why, as stated; if never stated, your best inference with reason_inferred true
 - kind: {kinds}
-- outcome: kept, reversed (undone later in the stretch) or unknown; outcome_ref quotes the
-  words that undid it, else ""
-- quote: the words that show the choice, quoted from the stretch
+- outcome: kept (later in the stretch shows it was carried out or still stood: done, merged,
+  confirmed, built on), reversed (undone later in the stretch), unknown (nothing later in the
+  stretch shows either, including when the stretch ends at the decision); outcome_ref quotes the
+  words that show it kept or undone, else ""
+- quote: the words that make or pass on the choice, copied exactly from self-01's message (from
+  the GSD record for a GSD stretch, from self-01's answer for a Claude Code question)
 
 Give every stretch by its number, with an empty list where it holds no decision."""
 
@@ -144,12 +207,14 @@ def schema(c=None):
 
 def prompt_version(c=None):
     """What the owner approves: the system prompt, the kinds, the per-stretch
-    wording, the fields and the models of both passes."""
+    wording, the fields, the models of both passes and the GSD reconcile
+    prompt."""
     from . import settings
     c = c or cfg()
     m = settings.get("models")
     body = json.dumps({"system": system_prompt(c), "unit": c["unit"], "end": c["end"], "schema": schema(c),
-                       "models": [m["extract_first"], m["extract_second"]]}, sort_keys=True)
+                       "models": [m["extract_first"], m["extract_second"]],
+                       "reconcile": [c["reconcile"], RECONCILE_SCHEMA]}, sort_keys=True)
     return hashlib.sha256(body.encode()).hexdigest()[:12]
 
 
@@ -259,11 +324,12 @@ def units(log=print):
         uid = "u" + hashlib.sha1(("|".join(r["id"] for r in recs)).encode()).hexdigest()[:16]
         if uid in by_id:
             by_id[uid]["candidate"] = by_id[uid]["candidate"] or cand
-            return
+            return uid
         by_id[uid] = {"id": uid, "source": source, "project": project, "records": [r["id"] for r in recs],
                       "owner": [r["id"] for r in recs if _owner(r)], "text": _clip(text, c["unit_chars"]),
                       "candidate": cand}
         out.append(by_id[uid])
+        return uid
 
     # Transcripts: per session, in time order.
     by = defaultdict(list)
@@ -320,51 +386,191 @@ def units(log=print):
                         span.append(x)
             span.sort(key=lambda x: (x.get("ts") or "", x["id"]))
             add(s, span, "\n".join(_ctx_line(x, c) for x in span), True)
-    # GSD: one record a unit; a CONTEXT.md decision carries its discuss
-    # session's questions where one is found (origin()).
-    asks = [r for r in data["transcripts"] if r.get("source_fields", {}).get("questions")]
+    # GSD: one record a unit. A CONTEXT.md or STATE.md decision whose
+    # phase's discuss session is in the transcripts carries that session's
+    # exchanges (the owner's answers with what Claude asked); reconcile()
+    # ties each of its cases to the exchange that settled it, if any.
+    sessions = discuss_sessions(data["transcripts"], c)
     for r in data["gsd"]:
         sf = r.get("source_fields") or {}
         head = f"[{sf.get('kind')} in {sf.get('file')}]"
         text = head + "\n" + (r.get("text") or "")
-        if sf.get("kind") == "context-decision":
-            m = discuss_match(r, asks)
-            if m:
-                text += "\n\n[from its discuss session]\n" + _ask_text(m.get("source_fields") or {})
-        add("gsd", [r], text, True, sf.get("repo_name") or "")
+        ex = []
+        if sf.get("kind") in ("context-decision", "state-decision"):
+            s = session_for(r, sessions)
+            if s:
+                ex = s["exchanges"]
+                if ex:
+                    text += "\n\n[from its discuss session]\n" + "\n\n".join(ex)
+        uid = add("gsd", [r], text, True, sf.get("repo_name") or "")
+        by_id[uid].update({"gsd_kind": sf.get("kind"), "rule": sf.get("rule"),
+                                     "section": sf.get("section") or "", "record": r.get("text") or "",
+                                     "discuss": ex})
     log(f"  ok    units: {sum(u['candidate'] for u in out)} candidate, "
         f"{sum(not u['candidate'] for u in out)} others in the sample pool")
     return out
 
 
-def _words(t):
-    return set(re.findall(r"[a-z0-9]+", (t or "").lower())) - {"the", "a", "an", "to", "of", "and", "or", "in", "for"}
+_RECONCILE_STOP = {"which", "what", "should", "how", "use", "whether", "when", "where", "we", "our", "you"}
 
 
-def discuss_match(rec, asks):
-    """The AskUserQuestion answer, in the same project and before the
-    CONTEXT.md was written, whose questions share the most words with the
-    decision; None when none shares at least a third of the decision
-    title's words."""
+def _rwords(t):
+    """Content words for matching a GSD decision to an exchange: the choice
+    comparison's words, question words left out."""
+    return _choice_words(t) - _RECONCILE_STOP
+
+
+def _share(words, text):
+    """The share of words found in text (0 for no words)."""
+    return len(words & _rwords(text)) / len(words) if words else 0.0
+
+
+# --- GSD attribution (PLAN §4.9) --------------------------------------------------------------
+# A GSD record is the owner's only where it cites the owner's own answer, or
+# where its phase's discuss session holds the owner's answer to it. A Rule
+# 1-3 deviation is the executor's; anything else in a GSD record is no
+# one's to attribute ("none"): the planner, the executor or an inference
+# may have written it.
+DISCUSS = re.compile(r"discuss-phase\s+(\d+(?:\.\d+)?)", re.I)
+# Wording a record uses for the owner's own answer; app behaviour such as
+# "the user selected a store" is not it.
+CITES = re.compile(
+    r"\b(?:user|owner|self-01)[- ](?:decision|choice|answer|override|approved|confirmed|locked)\b"
+    r"|\b(?:the )?(?:user|owner|self-01) (?:explicitly )?(?:chose|decided|answered|overrode|agreed)\b"
+    r"|\b(?:per|at|by) (?:the )?(?:user|owner|self-01)(?:'s)? (?:request|answer|decision|choice|direction"
+    r"|instruction)\b", re.I)
+EXCHANGE_CHARS = 600
+
+
+def _phase(p):
+    """A phase number as GSD's commands write it: "01" and "1" are one phase."""
+    return re.sub(r"^0+(?=\d)", "", p or "")
+
+
+def _name_words(t):
+    return {w for w in re.findall(r"[a-z]+", (t or "").lower()) if len(w) > 2} - {"product", "phase", "client"}
+
+
+def phase_of(rec):
+    """(phase, folder words) a GSD record belongs to: from a phase folder
+    in its path, else, for a STATE.md decision, the first phase its text
+    names; (None, set()) for neither."""
     sf = rec.get("source_fields") or {}
-    proj = sf.get("project") or sf.get("repo_name")
-    title = _words(sf.get("section") or rec.get("text", "").split("\n", 1)[0])
-    if not title:
+    m = re.search(r"phases/(\d+(?:\.\d+)?)(?:-([^/]*))?/", sf.get("file") or "")
+    if m:
+        return _phase(m.group(1)), _name_words(m.group(2))
+    m = re.search(r"\bphase\s+(\d+(?:\.\d+)?)\b", rec.get("text") or "", re.I)
+    return (_phase(m.group(1)), set()) if m else (None, set())
+
+
+_NUMBERED_Q = re.compile(r"^\s*(\d+)\.\s+(.+)$", re.M)
+_LETTERED = re.compile(r"^\s*\(([a-z])\)\s+(.+)$", re.M)
+_CODES = re.compile(r"\b(\d+)\s*([a-z])\b")
+
+
+def _numbered_questions(reply):
+    """{number: (question, {letter: option})} from a reply listing numbered
+    questions with lettered options, as GSD's batch discuss puts them."""
+    out = {}
+    ms = list(_NUMBERED_Q.finditer(reply or ""))
+    for k, m in enumerate(ms):
+        body = reply[m.end():ms[k + 1].start() if k + 1 < len(ms) else len(reply)]
+        opts = {o.group(1): o.group(2).strip() for o in _LETTERED.finditer(body)}
+        if opts:
+            out[m.group(1)] = (m.group(2).strip(), opts)
+    return out
+
+
+def _exchanges(r):
+    """The owner's answers in one message to questions Claude asked, each as
+    "[Claude asked] question ... [self-01 answered] answer": an
+    AskUserQuestion; numbered questions with lettered options answered by
+    code ("1a, 2b"); or a reply whose last paragraph asks a question. []
+    for a message answering none."""
+    sf = r.get("source_fields") or {}
+    if sf.get("questions"):
+        return [_clip(_ask_text(sf), EXCHANGE_CHARS)]
+    reply = (sf.get("preceding_reply") or "").strip()
+    text = r.get("text") or ""
+    qs = _numbered_questions(reply)
+    out = []
+    for n, letter in _CODES.findall(text):
+        if n in qs and letter in qs[n][1]:
+            q, opts = qs[n]
+            listed = "; ".join(f"({k}) {v}" for k, v in opts.items())
+            out.append(_clip(f"[Claude asked] {q} Options: {listed}", EXCHANGE_CHARS)
+                       + f"\n[self-01 answered] ({letter}) {_clip(opts[letter], 200)}")
+    if out:
+        return out
+    paras = [p for p in re.split(r"\n\s*\n", reply) if p.strip()]
+    if not paras or "?" not in paras[-1]:
+        return []
+    return [_clip(f"[Claude asked] {paras[-1][-EXCHANGE_CHARS:]}", EXCHANGE_CHARS + 20)
+            + f"\n[self-01 answered] {_clip(text, EXCHANGE_CHARS)}"]
+
+
+def discuss_sessions(transcripts, c=None):
+    """[{conversation, phase, project, ts, exchanges}]: each transcript
+    session in which the owner ran a discuss-phase command, with each owner
+    answer to a question Claude asked, from the command on, as an exchange."""
+    c = c or cfg()
+    by = defaultdict(list)
+    for r in transcripts:
+        by[r.get("conversation")].append(r)
+    out = []
+    for conv, rs in by.items():
+        rs.sort(key=lambda r: (r.get("ts") or "", r["id"]))
+        starts = [(i, DISCUSS.search(r.get("text") or "")) for i, r in enumerate(rs) if _owner(r)]
+        starts = [(i, m) for i, m in starts if m]
+        for k, (i, m) in enumerate(starts):
+            end = starts[k + 1][0] if k + 1 < len(starts) else len(rs)
+            ex = [e for r in rs[i + 1:end] if _owner(r) for e in _exchanges(r)]
+            out.append({"conversation": conv, "phase": _phase(m.group(1)), "ts": rs[i].get("ts") or "",
+                        "project": (rs[i].get("source_fields") or {}).get("project") or "", "exchanges": ex})
+    return out
+
+
+def session_for(rec, sessions):
+    """The discuss session of a GSD record's phase, run before the record
+    was written: in the record's repo, or in a worktree whose name shares at
+    least two words with the phase folder's name; the latest if several."""
+    ph, folder = phase_of(rec)
+    if ph is None:
         return None
-    best, score = None, 0.0
-    for a in asks:
-        asf = a.get("source_fields") or {}
-        if proj and asf.get("project") and asf["project"] != proj:
-            continue
-        if (a.get("ts") or "") > (rec.get("ts") or "~"):
-            continue
-        qw = set()
-        for q in asf.get("questions") or []:
-            qw |= _words(q.get("question")) | _words(q.get("header"))
-        sc = len(title & qw) / len(title)
-        if sc > score:
-            best, score = a, sc
-    return best if score >= 1 / 3 else None
+    sf = rec.get("source_fields") or {}
+    repo = sf.get("repo_name") or ""
+    hits = [s for s in sessions if s["phase"] == ph and s["ts"] <= (rec.get("ts") or "~")
+            and (s["project"] == repo or len(folder & _name_words(s["project"])) >= 2)]
+    return max(hits, key=lambda s: s["ts"]) if hits else None
+
+
+def _bullet(record, quote):
+    """The bullet or paragraph of a GSD record holding a case's quote, or
+    the one sharing most of its words."""
+    parts = [p for p in re.split(r"\n(?=\s*[-*] |\s*\n)", record or "") if p.strip()] or [record or ""]
+    q = _norm(quote)
+    for p in parts:
+        if q and q[:60] in _norm(p):
+            return p
+    qw = _rwords(quote)
+    return max(parts, key=lambda p: _share(qw, p))
+
+
+def gsd_attribution(unit, case, tied=None):
+    """Whose a GSD case is: "owner" where the record cites the owner's
+    answer in the case's own bullet, or reconcile() tied the case to the
+    owner's answer in its phase's discuss session (tied: reconciled());
+    "executor" for a Rule 1-3 deviation; "none" for everything else, a
+    "Claude's Discretion" section included."""
+    if unit.get("gsd_kind") == "deviation" and str(unit.get("rule")) in ("1", "2", "3"):
+        return "executor"
+    if "discretion" in (unit.get("section") or "").lower():
+        return "none"
+    if CITES.search(_bullet(unit.get("record"), case.get("quote"))):
+        return "owner"
+    if (tied if tied is not None else reconciled()).get((unit.get("id"), case_sig(case))):
+        return "owner"
+    return "none"
 
 
 def sample(us, step=1, seed="decisions-sample"):
@@ -391,8 +597,111 @@ def shown_prompt():
     stretch's wording, the closing line and the fields."""
     c = cfg()
     return {"version": prompt_version(c), "system": system_prompt(c), "unit": c["unit"], "end": c["end"],
+            "reconcile": c["reconcile"],
             "kinds": c["kinds"], "endings": list(ENDINGS), "origins": list(ORIGINS),
             "decided_by": list(DECIDED_BY), "outcomes": list(OUTCOMES)}
+
+
+# --- GSD reconcile (PLAN §4.9) ---------------------------------------------------------------
+RECONCILE = """You check where the decisions read from a GSD planning record came from. The person is
+self-01; other names are pseudonyms. You are given the record, the decisions read from it, and
+the exchanges of the discuss session for its phase: each is a question Claude asked and
+self-01's answer.
+
+For each decision, give the number of the exchange in which self-01's answer settled it, or 0
+where no exchange did: the decision was never asked about, or Claude or the planner settled it,
+or the answer was about something else. An answer settles a decision only when it picks or
+states that decision's choice; an answer picking which areas to discuss settles none. Where you
+give an exchange, give self-01's words from it that settle the decision, copied exactly from
+after "[self-01 answered]". Where you give 0, give "" as the answer."""
+
+RECONCILE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["decisions"], "properties": {
+    "decisions": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["n", "exchange", "answer"],
+        "properties": {"n": {"type": "integer"}, "exchange": {"type": "integer"}, "answer": {"type": "string"}}}}}}
+
+
+def case_sig(case):
+    """A case's identity for reconcile: its content, so a case read again
+    is reconciled again."""
+    return hashlib.sha1(json.dumps(case, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def reconcile_file():
+    return path("reconcile.jsonl")
+
+
+def reconciled():
+    """{(unit id, case sig): True} for every GSD case reconcile tied to the
+    owner's answer under the current prompt, the answer checked word for
+    word against the exchange."""
+    pv = prompt_version()
+    out = {}
+    for r in state.read_jsonl(reconcile_file()):
+        if r.get("prompt") == pv:
+            out[(r["unit"], r["case"])] = bool(r.get("ok"))
+    return out
+
+
+def _answered(exchange):
+    return exchange.split("[self-01 answered]", 1)[1] if "[self-01 answered]" in exchange else ""
+
+
+def answer_holds(exchange, answer):
+    """Whether answer is the owner's words in exchange, word for word
+    (spacing and case aside)."""
+    a = _norm(answer)
+    return bool(a) and a in _norm(_answered(exchange))
+
+
+def reconcile_text(unit, cases):
+    ds = "\n".join(f"{n}. {c.get('question')} Chosen: {c.get('choice')}" for n, c in enumerate(cases, 1))
+    ex = "\n\n".join(f"[{n}] {e}" for n, e in enumerate(unit["discuss"], 1))
+    return (f"## The record\n{unit.get('record')}\n\n## Decisions read from it\n{ds}\n\n"
+            f"## Exchanges in its discuss session\n{ex}\n\nGive every decision by its number.")
+
+
+def reconcile(log=print):
+    """Tie each first-pass case of a GSD unit that carries a discuss session
+    to the exchange whose answer settled it: one call a unit, for the cases
+    not yet reconciled under the current prompt. A tie counts only where the
+    answer it quotes is in that exchange word for word. A usage limit stops
+    it cleanly (exit 6), and the same command resumes."""
+    from . import model, voice
+    require_approved()
+    voice.require_sendable()
+    c, pv = cfg(), prompt_version()
+    us = [u for u in saved_units().values() if u["source"] == "gsd" and u.get("discuss")]
+    f = read_pass("first")
+    done = {(r["unit"], r["case"]) for r in state.read_jsonl(reconcile_file()) if r.get("prompt") == pv}
+    todo = []
+    for u in us:
+        cs = (f.get(u["id"]) or {}).get("decisions") or []
+        if cs and any((u["id"], case_sig(x)) not in done for x in cs):
+            todo.append((u, cs))
+    log(f"== decisions reconcile: {len(todo)} of {len(us)} GSD units with a discuss session to send, prompt {pv}")
+    tied = 0
+    for k, (u, cs) in enumerate(todo, 1):
+        try:
+            ans = model.call("extract_first", c["reconcile"], reconcile_text(u, cs), RECONCILE_SCHEMA, log=log)
+        except model.UsageLimit as e:
+            log(f"  stop  usage limit after {k - 1} units: {e}; run the same command again to resume")
+            return 6
+        got = {x["n"]: x for x in ans["decisions"]}
+        rows = []
+        for n, x in enumerate(cs, 1):
+            g = got.get(n) or {"exchange": 0, "answer": ""}
+            e = g["exchange"]
+            ok = 1 <= e <= len(u["discuss"]) and answer_holds(u["discuss"][e - 1], g["answer"])
+            tied += ok
+            rows.append({"unit": u["id"], "case": case_sig(x), "exchange": e, "answer": g["answer"], "ok": ok,
+                         "prompt": pv})
+        with open(reconcile_file(), "a", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n")
+        log(f"  unit {k}/{len(todo)}: {sum(r['ok'] for r in rows)} of {len(rows)} decisions tied to an answer")
+    log(f"  ok    decisions reconcile: {tied} decisions tied in this run")
+    return 0
 
 
 # --- the passes ------------------------------------------------------------------------------
@@ -611,7 +920,8 @@ def _draw(rnd, keep, f, s):
     held = {tuple(k) for k in keep}
     by = defaultdict(list)
     for d in disagreements():
-        by[d["source"]].append(d["unit"])
+        if d["source"] != "gsd":
+            by[d["source"]].append(d["unit"])
     pools = {}
     for src, us in by.items():
         us.sort()
@@ -645,7 +955,7 @@ def _standing(cur, f, s):
     order = [tuple(x) for x in (cur or {}).get("decisions", [])] + [(u, None) for u in (cur or {}).get("ids", [])]
     out = []
     for u, only in order:
-        if u not in per:
+        if u not in per or (f.get(u) or {}).get("source") == "gsd":
             continue
         fc, sc, its = _open_items(u, f, s)
         for it in its:
@@ -774,7 +1084,8 @@ def final_tagged():
     pass found is kept only where graded the owner's, apart from one only the
     first pass found and not yet graded, which stays as the default. The tag
     names the case stably: f<i> for the first pass's case i or the second's
-    paired with it, s<j> for one only the second pass found."""
+    paired with it, s<j> for one only the second pass found. A GSD case
+    carries attribution (owner, executor or none) from gsd_attribution."""
     f, s = read_pass("first"), read_pass("second")
     per = (state.read_json(grades_file(), None) or {}).get("items", {})
     out = {}
@@ -803,6 +1114,12 @@ def final_tagged():
             elif p == "mine":
                 kept.append((f"s{j}", sc[j]))
         out[u] = kept
+    # A GSD case's owner comes from the record by rule, not from a pass.
+    gu = {k: v for k, v in saved_units().items() if v.get("source") == "gsd"}
+    tied = reconciled() if gu else {}
+    for u in out:
+        if u in gu:
+            out[u] = [(t, dict(c, attribution=gsd_attribution(gu[u], c, tied))) for t, c in out[u]]
     return out
 
 
@@ -850,7 +1167,7 @@ def grades_result():
     out = {"total": 0, "graded": 0, "first": 0, "second": 0, "neither": 0, "notmine": 0,
            "only": {w: {p: 0 for p in ONE_PICKS} for w in ("first", "second")}}
     for u, key in picks:
-        if u not in f or u not in s:
+        if u not in f or u not in s or f[u].get("source") == "gsd":
             continue
         fc, sc = f[u]["decisions"], s[u]["decisions"]
         it = next((x for x in items(fc, sc) if x["key"] == key and not x["same"]), None)
@@ -942,6 +1259,8 @@ def draw_check(new=False):
     src = {u: r["source"] for u, r in read_pass("first").items()}
     cells = defaultdict(list)
     for u, cs in fin.items():
+        if src.get(u) == "gsd":
+            continue
         for tag, cs_ in cs:
             cells[(src.get(u), cs_["kind"])].append(f"{u}#{tag}")
     rnd = random.Random(f"decisions-check-{(cur or {}).get('round', 0) + 1}")

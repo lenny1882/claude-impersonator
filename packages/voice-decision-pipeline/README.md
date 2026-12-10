@@ -127,7 +127,7 @@ anonymising map, the mining and batch decisions, the inputs with their
     voice guide
     voice validate [--limit N] [--batch]
     voice pairs [--more <audience> | --drop <pair,...> | --redraw <audience> | --redraw all]
-    decisions prompt | units | extract [--second] [--new-sample] | sample-more | status
+    decisions prompt | units | extract [--second] [--new-sample] | reconcile | sample-more | status
     voice upkeep [--suggest] [--end-session]
     voice build
     voice publish
@@ -245,7 +245,7 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
 
 1. `decisions prompt` prints the prompt both passes read, with the kinds'
    definitions (`libraries-tooling`, `code-structure`, `test-approach`,
-   `other`) and the fixed answers; the review page's Decision extraction >
+   `other`, `workflow`), the fixed answers and the GSD reconcile prompt; the review page's Decision extraction >
    Prompt (`/decisions/prompt`) shows the same with an "Approve this prompt" button.
    No pass runs until the current version is approved; a change to the
    prompt, the kinds, the fields or the two models (`settings.json`'s
@@ -254,8 +254,12 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
 2. `decisions units` counts what would be read, sending nothing. A unit is
    a stretch read as a whole: a transcript candidate and the next 6
    messages of its session, a Slack thread, a Bitbucket PR, or one GSD
-   record (a `CONTEXT.md` decision carries the question from its discuss
-   session where one is found). Candidates: every GSD record and
+   record. A `CONTEXT.md` or `STATE.md` decision carries the questions and
+   your answers from its phase's discuss session where the transcripts hold
+   it: the session in which you ran `discuss-phase` for that phase number,
+   in the record's repo or in a worktree whose name shares two words with
+   the phase folder's. Answers given as codes to numbered, lettered
+   questions ("1a, 2b") are read as one answer a question. Candidates: every GSD record and
    AskUserQuestion answer, a reply to Claude's numbered choices, a
    correction of Claude, and any of your messages matching the filter's
    wording. Every other message of yours is a unit in the catch-rate
@@ -267,8 +271,17 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    them all again, blind. A usage limit stops either cleanly (exit 6); the
    same command resumes. Once both have read everything, the sample of 60
    decisions the passes read differently and the case check of 120 are drawn (`--new-sample` draws
-   them afresh).
-4. On the review page: the disagreements, one decision a card. Only
+   them afresh). GSD units are in neither sample.
+4. `decisions reconcile`, after `decisions extract`: for each GSD unit with
+   a discuss session, Sonnet names the exchange whose answer settled each
+   decision and quotes your answer; the tie counts only where that quote is
+   in the exchange word for word. A GSD decision is yours only where it is
+   tied, or where its bullet in the record cites your answer ("user
+   decision", "user-approved", "the user chose"). A Rule 1-3 deviation is
+   the executor's; anything else in a GSD record, a "Claude's Discretion"
+   section included, is no one's to attribute. Each final GSD case carries
+   `attribution`: `owner`, `executor` or `none`.
+5. On the review page: the disagreements, one decision a card. Only
    your decisions count. Each card shows one decision the passes read
    differently: a decision both list, with the fields they read differently
    side by side (A is right, B is right, Neither is right, or Not your
@@ -290,7 +303,7 @@ command logs to `/tmp/voice-decision-pipeline-decisions-<step>.log`.
    they share almost no words) and per kind: fix the prompt where a rate is high, then
    `decisions extract --redo <names>` and `decisions extract --second --redo
    <names>` read those units again.
-5. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it
+6. The catch rate on the review page's Decision extraction (`/decisions`): it passes once it
    is 95% sure at least 95% of decisions are caught, and fails once it is
    95% sure fewer are. In between, `decisions sample-more` adds another 10%
    to the sample, which both passes then read.

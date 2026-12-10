@@ -34,7 +34,8 @@ T.append(rec("t1", "s1", "2024-02-01T10:00:00Z", "2",
 for k in range(2, 12):
     T.append(rec(f"t{k}", "s1", f"2024-02-01T10:{k:02d}:00Z", f"carry on with step {k}",
                  sf={"preceding_reply": f"done step {k}", "project": "proj-01"}))
-# An AskUserQuestion answer, in another session.
+# A discuss-phase session for phase 1, then an AskUserQuestion answer in it.
+T.append(rec("t19", "s2", "2024-02-02T08:59:00Z", "/gsd:discuss-phase 1 --batch", sf={"project": "proj-01"}))
 T.append(rec("t20", "s2", "2024-02-02T09:00:00Z", "",
              flags=("item", "ask-user", "no-voice"),
              sf={"questions": [{"question": "Which test runner should the store layer use?", "header": "Test runner",
@@ -45,7 +46,7 @@ T.append(rec("t20", "s2", "2024-02-02T09:00:00Z", "",
 T.append(rec("t30", "s3", "2024-02-03T09:00:00Z", "no, don't add a cache there",
              sf={"preceding_reply": "I added a cache.", "project": "proj-01"}))
 state.write_jsonl(state.anon_file("transcripts"), T)
-G = [rec("g1", "gsd-1", "2024-02-05T00:00:00Z", "Test runner\nUse vitest for the store layer, rather than jest.",
+G = [rec("g1", "gsd-1", "2024-02-05T00:00:00Z", "Test runner\nUse vitest for the postgres store layer, rather than jest.",
          source="gsd", sf={"kind": "context-decision", "file": "phases/01/01-CONTEXT.md", "section": "Test runner",
                            "repo_name": "proj-01"}),
      rec("g2", "gsd-1", "2024-02-05T00:00:00Z", "[Rule 3 - Blocking] Installed jose\n- **Fix:** npm install jose",
@@ -61,6 +62,9 @@ for i, o in (("sd1", "sd2"), ("sd2", "sd1")):
             sf={"thread_ts": "thread-dup"})
     r["context_ids"] = [o]
     S.append(r)
+# A Slack decision, so the case check holds a case once GSD is out of it.
+S.append(rec("sr1", "C-r", "2024-02-07T10:00:00Z", "use sqlite rather than postgres here", source="slack",
+             sf={"thread_ts": "thread-r"}))
 state.write_jsonl(state.anon_file("slack"), S)
 
 us = decisions.units(log=lambda *a: None)
@@ -95,7 +99,8 @@ except SystemExit as e:
 check("no pass runs before the prompt is approved", not ran)
 page = decisionsreview.get("/decisions/prompt")
 check("the prompt page shows the prompt, the kinds and an approve button",
-      "libraries-tooling" in page and "Approve this prompt" in page and "A decision is a choice" in page)
+      "libraries-tooling" in page and "Approve this prompt" in page and "Only types 1 to 4 are decisions" in page
+      and "The GSD reconcile prompt" in page)
 decisionsreview.post("/api/decisions/approve", {"version": decisions.prompt_version()})
 check("approving records the prompt version", decisions.approved())
 s = settings.load()
@@ -129,7 +134,21 @@ check("the disagreement sample is drawn again after a prompt change with no grad
 check("the disagreement sample and the case check are drawn", d["decisions"] and d["ids"] and c["ids"], (d, c))
 check("the disagreement sample is of decisions, each in a unit it names",
       all(u in d["ids"] for u, _ in d["decisions"]) and len(d["decisions"]) <= decisions.DISAGREE_SAMPLE, d)
-check("the final reading is the first pass's", all(decisions.final()[x] == f[x]["decisions"] for x in f))
+strip = lambda cs: [{k: v for k, v in c.items() if k != "attribution"} for c in cs]
+check("the final reading is the first pass's", all(strip(decisions.final()[x]) == f[x]["decisions"] for x in f))
+check("no GSD unit is in the disagreement sample or the case check",
+      all(f[u]["source"] != "gsd" for u in d["ids"]) and all(f[r.split("#")[0]]["source"] != "gsd" for r in c["ids"])
+      and any(x["source"] == "gsd" for x in decisions.disagreements()), (d["ids"], c["ids"]))
+gid = next(u for u in f if f[u]["source"] == "gsd" and f[u]["decisions"]
+           and any("Test runner" in x["text"] for x in decisions.units(log=lambda *a: None) if x["id"] == u))
+check("a GSD case no exchange is tied to yet is attributed to no one",
+      [x["attribution"] for x in decisions.final()[gid]] == ["none"], decisions.final()[gid])
+rcn = decisions.reconcile(log=lambda *a: None)
+check("reconcile ties a GSD case to its discuss-session answer, quoted word for word, and it is yours",
+      rcn == 0 and [x["attribution"] for x in decisions.final()[gid]] == ["owner"], decisions.final()[gid])
+before_r = int(open(cf).read()) if cf and os.path.exists(cf) else None
+decisions.reconcile(log=lambda *a: None)
+check("a rerun of reconcile sends nothing already reconciled", before_r is None or int(open(cf).read()) == before_r)
 check("the case check is drawn from the first pass's reading", c.get("basis") == "first-sent"
       and all(r.rsplit("#", 1)[1][0] == "f" for r in c["ids"]), c["ids"])
 u, key = d["decisions"][0]
@@ -328,6 +347,44 @@ k = decisions.catch_rate()
 check("the catch rate is worked out from the sample", "state" in k and k.get("read", 0) >= 0, k)
 decisions.sample_more(log=lambda *a: None)
 check("sample-more adds a step", decisions.sample_state()["step"] == 2)
+
+# GSD attribution (PLAN §4.9).
+reply = ("Two questions.\n\n1. **How does the user confirm?**\n   (a) **Staged in the composer.** A thumbnail.\n"
+         "   (b) **A dialog.**\n\n2. **Which sources wait?**\n   (a) **Both.**\n   (b) **Library only.**\n\n"
+         "Reply with something like \"1a, 2a\".")
+ex = decisions._exchanges(rec("x1", "s9", "2024-03-01T00:00:00Z", "1a, 2b", sf={"preceding_reply": reply}))
+check("answers given as codes to numbered, lettered questions are one exchange a question",
+      len(ex) == 2 and "How does the user confirm?" in ex[0] and ex[0].endswith("(a) **Staged in the composer.** A thumbnail.")
+      and ex[1].endswith("(b) **Library only.**"), ex)
+check("a message answering no question is no exchange",
+      decisions._exchanges(rec("x2", "s9", "2024-03-01T00:00:00Z", "thanks", sf={"preceding_reply": "Done."})) == [])
+ss = [{"conversation": "w", "phase": "27", "ts": "2024-03-01T00:00:00Z", "project": "p27-widget-colour-picker", "exchanges": ["e"]},
+      {"conversation": "v", "phase": "28", "ts": "2024-03-01T00:00:00Z", "project": "p28-widget-colour-picker", "exchanges": ["e"]}]
+g27 = rec("g27", "gsd-2", "2024-03-02T00:00:00Z", "Confirm\nStaged.", source="gsd",
+          sf={"kind": "context-decision", "file": "phases/27-widget-colour-picker/27-CONTEXT.md",
+              "section": "Confirm", "repo_name": "proj-02"})
+check("a phase's discuss session is found in a worktree sharing the phase folder's words, by phase number",
+      (decisions.session_for(g27, ss) or {}).get("conversation") == "w")
+check("no session is found for a record written before it",
+      decisions.session_for(dict(g27, ts="2024-02-01T00:00:00Z"), ss) is None)
+check("a STATE.md decision takes the phase its text names",
+      decisions.phase_of(rec("g3", "gsd", "2024-03-02T00:00:00Z", "[Phase 027] kept it", source="gsd",
+                             sf={"kind": "state-decision", "file": "STATE.md"}))[0] == "27")
+cs_ = case_("Which runner?", "Use vitest")
+uu = {"id": "ug", "gsd_kind": "context-decision", "section": "Runner", "discuss": [],
+      "record": "Runner\n- Use vitest. User decision, jest rejected.\n- Use pino for logs, as the app user selected."}
+check("a record citing your answer in the case's own bullet makes it yours",
+      decisions.gsd_attribution(uu, cs_, {}) == "owner")
+check("app behaviour worded with \"user\" is no citation",
+      decisions.gsd_attribution(uu, case_("Which logger?", "Use pino for logs"), {}) == "none")
+check("a Rule 1-3 deviation is the executor's; a Rule 4 one with no citation is no one's",
+      decisions.gsd_attribution(dict(uu, gsd_kind="deviation", rule=3), cs_, {}) == "executor"
+      and decisions.gsd_attribution(dict(uu, gsd_kind="deviation", rule=4, record="Asked."), cs_, {}) == "none")
+check("a Claude's Discretion section is no one's", decisions.gsd_attribution(dict(uu, section="Claude's Discretion"), cs_, {}) == "none")
+check("a reconcile tie holds only where its quote is the answer word for word",
+      decisions.answer_holds("[Claude asked] Q? [self-01 answered] Use  Vitest please", "use vitest")
+      and not decisions.answer_holds("[Claude asked] use vitest? [self-01 answered] no", "use vitest")
+      and not decisions.answer_holds("[Claude asked] Q? [self-01 answered] x", ""))
 
 # Deviation entries in SUMMARY.md, in the formats seen.
 txt = """## Deviations from Plan

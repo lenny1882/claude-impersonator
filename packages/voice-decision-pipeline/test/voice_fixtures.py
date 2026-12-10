@@ -155,6 +155,13 @@ elif "stretches" in props:
                        "outcome_ref": "", "quote": t[:40]})
         out.append({"n": int(m.group(1)), "decisions": cs})
     ans = {"stretches": out}
+elif "decisions" in props and "exchange" in json.dumps(props):
+    # GSD reconcile: every decision to exchange 1, quoting its answer.
+    first = prompt.split("[1] ", 1)[1].split("\n\n[2] ", 1)[0] if "[1] " in prompt else ""
+    said = first.split("[self-01 answered]", 1)[1].strip()[:12] if "[self-01 answered]" in first else ""
+    ds = prompt.split("## Decisions read from it\n", 1)[1].split("\n\n", 1)[0]
+    ans = {"decisions": [{"n": int(n), "exchange": 1 if said else 0, "answer": said}
+                         for n in re.findall(r"^(\d+)\. ", ds, re.M)]}
 elif "suggestions" in props:
     ns = sorted({int(n) for n in re.findall(r"### Draft (\d+) ", prompt)})
     ans = {"suggestions": [{"line": "Don't open with a greeting.", "drafts": ns[:3]},
