@@ -1692,27 +1692,14 @@ runs; the changes owed to `claude-package-kit` go to that project.
 
 - Decision extraction from every source (§4.9). Against §4.9, still owed:
   - The candidate filter picks threads weighing options and pull request
-    comments asking for changes, not only by wording.
-  - A GSD `CONTEXT.md` decision records how its question was answered (one
-    by one or overridden, accepted in bulk, auto mode, an infrastructure
-    skip, Claude's Discretion, or no discuss session found), so its weight
-    can follow.
-  - The prompt says a case covers the whole exchange, and lets a relayed
-    call the owner agreed with count as the owner's as well as its maker's.
-    These go in only when the prompt changes for another reason (a failed
-    case check), not on their own, since a change has both passes read
-    again.
-  - The extraction prompt's default in the code holds the approved prompt's
-    rules and fields, with made-up examples: the approved prompt's examples
-    are the owner's own messages, so they stay in the state's
-    `settings.json`, never in the repo.
-  - The prompt carries the technical and workflow scope, the sixteen
-    message types, kinds `other` (other technical choices) and `workflow`,
-    and the case-covers-the-whole-exchange and relayed-call lines above.
-  - GSD units are kept out of the disagreement sample and the case check,
-    their owner decided by rule, the discuss session found wherever the
-    transcripts hold it, and each decision tied to the owner's answer by
-    the checked model call (`decisions reconcile`).
+    comments asking for changes, not only by wording: built only if the
+    catch rate, measured again under §4.9's scope and message types, fails,
+    aimed at what that measurement shows missed.
+  - A GSD decision attributed to no one records why: its discuss session is
+    older than the transcripts, the phase ran in auto mode, it sits under
+    Claude's Discretion, or its questions were accepted in bulk, read from
+    the `CONTEXT.md` header, so the review session's Decisions tab (§4.13)
+    can put first those the owner did answer. Built with that tab.
 
 ### 8.2 Voice
 
