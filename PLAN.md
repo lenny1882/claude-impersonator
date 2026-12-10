@@ -1632,7 +1632,16 @@ says otherwise.
 
 1. The owner turns on the build machine's TPM in its BIOS, creates the AWS
    account and creates the builds repo. Runs alongside steps 2–4.
-2. Decision extraction from every source (§8.1).
+2. Decision extraction from every source (§8.1). Dependencies: the
+   extraction prompt with §4.9's scope, message types and kinds is in the
+   state's settings and approved on the review page before the pipeline
+   release with §4.9's GSD rule and discuss-session match, because that
+   release ships the approved prompt as the code's default (the prompt
+   itself needs no release). Both passes read every unit under the approved
+   prompt (`--redo all`) before the disagreement sample and the case check
+   are drawn, since a grade holds only against the readings it was given
+   on. The catch rate is measured from that reading, and the filter is
+   widened only if it fails.
 3. The decision model in the pipeline: principles, priorities, tech
    positions, client constraints, cases and the agent block (§4.10), then
    validation on the held-back cases, graded by the owner (§4.11).
