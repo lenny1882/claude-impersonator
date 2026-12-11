@@ -1732,7 +1732,12 @@ says otherwise.
    are drawn, since a grade holds only against the readings it was given
    on; `decisions reconcile` runs after the first pass, since it ties that
    pass's GSD cases. The catch rate is measured from that reading, and the
-   filter is widened only if it fails.
+   filter is widened only if it fails. When it fails, the owner grades the
+   disagreement sample and answers the case check drawn from that reading
+   before the filter is widened: those grades judge the prompt apart from
+   the filter, and need no model calls. Widening the filter adds units
+   that neither sample covers, so both passes read the added units and
+   the samples are drawn again for them.
 3. The decision model in the pipeline: principles, priorities, tech
    positions, client constraints, cases and the agent block (§4.10), then
    validation on the held-back cases, graded by the owner (§4.11).
