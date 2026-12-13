@@ -1224,17 +1224,31 @@ after install, because `update.sh` reruns the installer from it.
     opens anything it stores. Revoking one machine leaves the others
     working, with no re-keying.
   - **Machine kinds:** every machine runs Linux and runs every package.
-    Machines differ in three properties: a TPM 2.0 or none; attended boot
+    Machines differ in four properties: a TPM 2.0 or none; attended boot
     (someone may enter a PIN) or unattended (nothing at boot waits for
     anyone); rebuildable (the root volume can be replaced while `/home` is
-    kept) or not. A managed machine has a TPM, boots attended and isn't
-    rebuildable; a cloud desktop such as an AWS WorkSpace has no TPM, boots
-    unattended and is rebuildable. What depends on a property says so.
-  - **Machine identity:** on a machine with a TPM, its private key is
-    generated inside the TPM and never leaves it. On one without, it is a
-    file owned by the owner's user, mode 600, on `/home` where the machine
-    is rebuildable; sessions are denied reading it, and only the hooks,
-    excluded commands and boot unit use it, through the credential helper.
+    kept) or not; a fixed public IP or none. A managed machine has a TPM,
+    boots attended and isn't rebuildable; a laptop has no fixed IP; a cloud
+    desktop such as an AWS WorkSpace has no TPM, boots unattended, is
+    rebuildable and has a fixed IP (an Elastic IP); a rented server has no
+    TPM, boots unattended and has a fixed IP. What depends on a property
+    says so.
+  - **Machine identity:** each machine holds its private key in one of
+    three ways, in this order of preference:
+    1. in its TPM, generated there and never leaving it;
+    2. in a file, only on a machine with a fixed IP: owned by the owner's
+       user, mode 600, on `/home` where the machine is rebuildable, and
+       protected as **A key file** below says;
+    3. on a hardware key (YubiKey PIV), for a laptop without a TPM: its PIN
+       is entered once per boot, so the machine boots attended, and no
+       touch is needed per signature, since every hourly credential
+       exchange signs. A key left plugged in goes with a stolen laptop, as
+       a TPM does.
+
+    A machine with a key file and no fixed IP isn't enrolled: nothing
+    would stop a copy of its key. Sessions are denied reading a key file,
+    and only the hooks, excluded commands, boot unit and renewal timer use
+    the key, through the credential helper.
     A rebuildable machine's id, which names its role, its certificate
     subject and its encryption contexts, is generated once at enrolment
     and stored on `/home` beside the key, so it survives a rebuild. Every
@@ -1243,13 +1257,53 @@ after install, because `update.sh` reruns the installer from it.
     claude.ai Slack connector is on its list.
   - **AWS account and reach:** the keys, bucket, service and Roles
     Anywhere live in an AWS account of their own. Only hooks, the
-    packages' excluded commands and the boot unit reach AWS; no AWS host
-    is on any session's sandbox allowlist.
+    packages' excluded commands, the boot unit and the renewal timer reach
+    AWS; no AWS host is on any session's sandbox allowlist.
     A certificate authority whose signing key is a KMS asymmetric key issues
     each machine a certificate for that key. IAM Roles Anywhere exchanges the
     certificate for AWS credentials lasting at most an hour; nothing
     long-lived is stored on a machine. Each machine has its own IAM role,
     whose trust policy accepts only that machine's certificate subject.
+  - **Certificate renewal:** a key file's certificate lasts 7 days and is
+    renewed daily with a new private key; a TPM's or hardware key's is
+    renewed with the same key and lasts longer (§8.6). A systemd timer
+    (`Persistent=true`, so it catches up after sleep) makes the request and
+    calls the renewal Lambda with the machine's one-hour credentials. The
+    Lambda takes the certificate subject from the calling role, never from
+    the request, and refuses a revoked machine. It signs with the CA's KMS
+    key, logs the serial, machine id and expiry, and revokes the previous
+    serial, so only a machine's newest certificate works. A machine off
+    past its certificate's expiry is re-enrolled by hand. If a copy of a
+    key renews first, the real machine's certificate is revoked and it
+    starts failing, which is the alarm.
+    The Lambda builds the revocation list from the revoked serials not yet
+    expired, signs it with the CA's key, pushes it with `update-crl`, which
+    takes effect at once, and copies it to S3. Only imported lists are
+    used: with automatic fetching, a fetched list past its `nextUpdate`
+    with no newer one refuses every sign-in, which would leave an
+    unattended machine locked at boot, and the list would need a public
+    URL.
+  - **A key file** can be copied off a running machine, where a TPM's
+    can't, so four things make a copy close to worthless:
+    - IP lock: the role's policies allow KMS and the renewal Lambda only
+      with `aws:SourceIp` equal to the machine's fixed IP. A WorkSpace's
+      Elastic IP is checked after each rebuild or restore.
+    - Narrow role: the role uses only the keys and encryption contexts its
+      own machine needs.
+    - 7-day certificates, renewed daily, each renewal revoking the last.
+    - Alerts (below).
+
+    The IP lock doesn't stop the hosting provider, which owns the address,
+    or an intruder on the running machine; the alerts are the backstop for
+    both. It isn't applied to TPM or hardware-key machines: a copy is
+    impossible there, and malware on the machine calls AWS from its IP
+    anyway.
+  - **Alerts:** CloudTrail alerts on a Roles Anywhere `CreateSession` or a
+    KMS call from an IP other than a fixed-IP machine's own; for a machine
+    without a fixed IP, one machine's certificate used from two IPs at
+    once, or at an unusual rate or from an unusual country; and a decrypt
+    by a machine's role outside a boot or a monthly re-key, except the
+    build machine's pipeline runs.
   - **Keys:** AWS KMS holds every key; key material never leaves it and
     CloudTrail logs every use. Each key's policy refuses deletion except by
     a named admin role, since deleting a key makes everything under it
@@ -1268,7 +1322,11 @@ after install, because `update.sh` reruns the installer from it.
     - pipeline state: only the build machine's role uses it;
     - session text: each machine's role decrypts only data keys whose
       context names its own machine;
-    - certificate signing (asymmetric).
+    - certificate signing (asymmetric): only `enrol`'s admin session and
+      the renewal Lambda sign with it.
+
+    claude-sync adds a seventh key in the same account, claude-sync-store,
+    used through this identity (its `docs/revocation.md`).
 
     Keys are per purpose, shared by every machine, because each purpose has
     a different set of principals that may decrypt. One symmetric key for
@@ -1346,10 +1404,15 @@ after install, because `update.sh` reruns the installer from it.
     revoke the role's active sessions with an IAM deny on token issue time,
     so credentials it already holds stop at once; remove its signing key
     from the workflow's branch if it is the build machine, so its uploads
-    are refused.
-  - **Enrolling a machine:** the new machine makes its key (in its TPM, or
-    as a file), its enrolment id and a certificate request. `enrol
-    <request>` signs the certificate with the CA's KMS key and creates the
+    are refused; and have the renewal Lambda revoke every certificate it
+    has issued the machine (`revoke <machine id>`), so it can't renew. A
+    new certificate doesn't cancel an old one; only revoking does. In an
+    emergency, `disable-trust-anchor` stops every certificate at once,
+    every real machine's included, until it is turned back on.
+  - **Enrolling a machine:** the new machine makes its key (in its TPM, on
+    its hardware key, or as a file), its enrolment id and a certificate
+    request. `enrol <request>` signs its first certificate (later ones come
+    from the renewal Lambda) with the CA's KMS key and creates the
     machine's role, run with a 1-hour IAM Identity Center admin session
     with MFA from any machine or from AWS CloudShell; it signs out as its
     last step, so no machine keeps admin rights, and an admin is never
@@ -1357,7 +1420,8 @@ after install, because `update.sh` reruns the installer from it.
     the same AWS commands instead of running them, for doing it by hand in
     CloudShell. A one-off bootstrap under the same admin login creates the
     KMS keys, the CA (its certificate signed by its own KMS key), the
-    Roles Anywhere trust anchor, the bucket and the service; the first
+    Roles Anywhere trust anchor with its imported revocation list, the
+    bucket, the service, the renewal Lambda and the alerts; the first
     machine is then enrolled like any other.
   - **Switching a machine over**, in this order: enrol it; push its
     existing main-session transcripts to S3 and check the build machine
@@ -1395,13 +1459,17 @@ after install, because `update.sh` reruns the installer from it.
     attended boot, unlocked by the TPM with a PIN; with a TPM and
     unattended boot, unlocked by the TPM alone, which protects a removed
     disk but not a whole stolen machine; without a TPM and attended, a
-    passphrase at boot; without a TPM and unattended, only a cloud machine,
-    under the provider's volume encryption. On every machine swap is
-    encrypted with a random key on every boot and hibernation is off; a
+    passphrase at boot; without a TPM and unattended, only a machine with a
+    fixed IP: a cloud machine under the provider's volume encryption, or a
+    rented server whose `/home` is LUKS, unlocked through KMS at boot. On
+    every machine swap is encrypted with a random key on every boot (zram
+    qualifies), `/tmp` is in memory and hibernation is off; a
     machine with a screen has a short screen-lock timeout, since a running
     machine's disk is unlocked.
   - **Limits:** what a machine has been shown can't be withdrawn. Session
-    text is readable on a running machine while its key is loaded. Every model call's prompt goes
+    text is readable on a running machine while its key is loaded. A key
+    file can be copied off a running machine, and nothing protects a
+    machine from its hosting provider. Every model call's prompt goes
     to Anthropic's API.
   - **`builds-sync`** carries uploads to the builds repo on the build
     machine and live records to S3 on every machine.
@@ -1611,9 +1679,18 @@ the Claude Code facts hold for version 2.1.332:
   certificate; certificates from public CAs (ACM public certificates, Let's
   Encrypt) can't be trust anchors. End-entity certificates must be X.509v3
   with Digital Signature key usage and SHA-256 or stronger. Role trust
-  policies can be limited by `aws:PrincipalTag/x509Subject/CN`. Revocation
-  lists are imported with `ImportCrl`. The credential helper signs with a
-  TPM 2.0 key (from version 1.4.0).
+  policies can be limited by `aws:PrincipalTag/x509Subject/CN`. The
+  credential helper signs with a TPM 2.0 key (from version 1.4.0).
+  Revocation ([trust model](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html),
+  read 2026-12-13): an imported list (`ImportCrl`, `EnableCrl`, later
+  `UpdateCrl`) takes effect at once and its expiry is never checked.
+  Automatic checking (`crlDpRevocationEnabled` on the trust anchor, off by
+  default) fetches the list from each certificate's distribution point,
+  public HTTP or HTTPS, at most 1 MB, no redirects; an update "can take up
+  to 30 minutes" to be used, and once a fetched list passes its
+  `nextUpdate` with no newer one, sign-in is refused. A certificate on
+  either list is revoked. `DisableTrustAnchor` stops every certificate
+  under the anchor.
 - Let's Encrypt no longer issues certificates with the TLS Client
   Authentication EKU after 8 July 2026, so it can't identify a client.
 - AWS KMS: AWS-managed keys such as `aws/ssm` have no monthly charge, but
@@ -1760,7 +1837,9 @@ runs; the changes owed to `claude-package-kit` go to that project.
 
 - Built as §5 describes: the AWS account's KMS keys, S3 bucket, service,
   Roles Anywhere trust anchor, per-machine roles and certificate
-  authority; the re-encryption workflow; `builds-sync` reworked for
+  authority; the renewal Lambda, its imported revocation list and each
+  machine's renewal timer; the IP lock on fixed-IP machines' roles; the
+  CloudTrail alerts; the re-encryption workflow; `builds-sync` reworked for
   uploads and S3 records; `voice-runtime` reworked to read through the
   service and draft through `claude -p`; `voice build` embedding the index
   and `voice publish` signing, uploading and deleting the tarball; the
@@ -1793,6 +1872,16 @@ runs; the changes owed to `claude-package-kit` go to that project.
   TPM, which means re-enrolling the machine's identity key and losing its
   session text.
 - Where `questions.jsonl` lives (§8.4).
+- Certificate lifetime: 7 days renewed daily is the working figure for a
+  key file; the lifetime for a TPM or hardware key, renewed with the same
+  key, is open.
+- Whether the credential helper's PKCS#11 support covers a YubiKey PIV
+  key, with its PIN entered once per boot and no touch per signature.
+- How a laptop that boots offline starts Claude Code, since session text
+  unlocks only from KMS; a passphrase fallback must not leave on its disk
+  anything that survives revocation.
+- claude-sync's proposal that its per-cycle decrypts count as expected in
+  the alerts.
 
 #### Moving off AWS
 
@@ -1842,5 +1931,7 @@ runs; the changes owed to `claude-package-kit` go to that project.
    writes outside Claude's Bash sandbox.
 8. Move the decision model up trust levels.
 9. The private builds repo, the AWS account's KMS keys, S3 bucket, service,
-   Roles Anywhere trust anchor and per-machine roles exist; each machine has
-   its identity key (in its TPM where it has one) and a certificate.
+   Roles Anywhere trust anchor, per-machine roles, renewal Lambda and alerts
+   exist; each machine has its identity key (in its TPM where it has one,
+   else a file on a machine with a fixed IP, else a hardware key) and a
+   certificate.
