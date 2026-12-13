@@ -1879,9 +1879,14 @@ runs; the changes owed to `claude-package-kit` go to that project.
   key, with its PIN entered once per boot and no touch per signature.
 - How a laptop that boots offline starts Claude Code, since session text
   unlocks only from KMS; a passphrase fallback must not leave on its disk
-  anything that survives revocation.
+  anything that survives revocation. The shared design doc's recovery
+  passphrase, for when KMS can't be reached, isn't used for session text
+  for that reason.
 - claude-sync's proposal that its per-cycle decrypts count as expected in
   the alerts.
+- claude-sync assumes all of `~/.claude` is in the session-text directory,
+  since fscrypt allows one key per directory tree; §5 puts four paths
+  there. Settled with claude-sync (its `docs/revocation.md`).
 
 #### Moving off AWS
 
