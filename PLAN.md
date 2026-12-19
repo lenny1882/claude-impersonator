@@ -19,7 +19,7 @@ holds checked facts. §8 holds what is still to build.
 | Source | Used for | Scope |
 |---|---|---|
 | Slack export (JSON) | voice and decisions | the conversations kept in the pipeline's inputs |
-| Bitbucket PR descriptions and comments | voice (technical team audience) and code-level decisions, a description's attributed to no one (§4.9) | `oneiota` repos picked in the inputs; a repo whose last update is older than `bitbucket.CUTOFF` is skipped |
+| Bitbucket PR descriptions and comments | voice (technical team audience) and code-level decisions, a description's weighted by its date (§4.9) | `oneiota` repos picked in the inputs; a repo whose last update is older than `bitbucket.CUTOFF` is skipped |
 | Claude Code transcripts (`~/.claude/projects/*/*.jsonl`) | technical decisions only, never voice | everything kept from now on |
 | GSD written records: decisions in `.planning/STATE.md`, phase `CONTEXT.md` | decisions, weighted by origin (§4.9) | every repo with `.planning/` under the inputs' `gsd_roots` (or `--gsd-root`); with neither the extraction refuses; files are read once they exist |
 | grill-with-docs ADRs (`docs/adr/`) and `GLOSSARY.md` | not used until grill-with-docs is in use; a reader is added then | none |
@@ -965,15 +965,23 @@ plan text lives and which event marks it final:
   Discretion" section included) is attributed to no one: the planner, the
   executor or an inference may have written it, so it is no evidence of the
   owner's until confirmed in a review session.
-- A decision whose quote is found only in a pull request description is
-  attributed to no one: a description reports the end result of earlier
-  discussions, and neither it nor the commit author shows who made the
-  choice. A pull request comment by the owner is the owner's, so a quote
-  found in both a description and such a comment is the owner's. The rule
-  is applied in code from where the quote is found, not by the prompt, and
+- A decision whose quote is found only in a pull request description by the
+  owner is weighted by the pull request's creation date, since a description
+  reports the end result of earlier discussions, and neither it nor the
+  commit author shows who made the choice:
+  - before the AI-assistance date, a setting in the state's
+    `settings.json`, it is probably the owner's: kept as the owner's at its
+    own evidence level (§4.10), below every case known to be the owner's,
+    and eligible for the disagreement sample and the case check;
+  - from that date on, it is attributed to no one, as an unmatched GSD
+    decision is, and is in neither sample.
+  A pull request comment by the owner is the owner's, so a quote found in
+  both a description and such a comment is the owner's. The rule is applied
+  in code from where the quote is found and the date, not by the prompt, and
   decision by decision, since one unit can hold a description and its
-  comments. These decisions are in neither the disagreement sample nor the
-  case check. They are not traced back through commits, tickets and
+  comments. A grade or a case check answer says the decision was read
+  correctly and does not raise its level; confirming it in a review session
+  does. Descriptions are not traced back through commits, tickets and
   messages automatically: a choice made in Slack, a comment, a Claude
   session or a discuss session is already read there as its own case.
 - Rules 1–3 deviation entries in GSD `SUMMARY.md` files are the executor's
@@ -1039,14 +1047,16 @@ plan text lives and which event marks it final:
   4. a pick from written options where Claude recommended none;
   5. approval of a colleague's proposal;
   6. approval of Claude's recommendation;
-  7. GSD decisions with no matched discuss session or accepted in bulk,
-     and decisions found only in a pull request description, weak until
-     confirmed;
-  8. none: a delegation, and a reversed case (a counter-case).
-  Only cases at 1–3 meet the evidence bar. Cases at 4–6 support a principle
-  or count against it but never make one alone: they show a preference only
-  among what was put to the owner. A case confirmed
-  in a review session counts at 1.
+  7. a decision found only in a pull request description from before the
+     AI-assistance date (§4.9), probably the owner's;
+  8. GSD decisions with no matched discuss session or accepted in bulk,
+     and decisions found only in a pull request description from that date
+     on, weak until confirmed;
+  9. none: a delegation, and a reversed case (a counter-case).
+  Only cases at 1–3 meet the evidence bar. Cases at 4–7 support a principle
+  or count against it but never make one alone: 4–6 show a preference only
+  among what was put to the owner, and 7 may be someone else's choice. A
+  case confirmed in a review session counts at 1.
 - Approval ladder: an approved answer applies to that question only; after
   a second approval, to that project; at three approvals over at least two
   projects, or five within one, it becomes an approved principle used
@@ -1790,8 +1800,9 @@ runs; the changes owed to `claude-package-kit` go to that project.
     catch rate, measured again under §4.9's scope and message types, fails,
     aimed at what that measurement shows missed.
   - The pull request description rule (§4.9): attribution by where the
-    quote is found, in the final reading and both samples, with tests for a
-    quote in a description, in a comment and in both. The filter
+    quote is found and the pull request's date, in the final reading and
+    both samples, the date a setting, with tests for a quote in a
+    description on either side of the date, in a comment and in both. The filter
     change depends on it, since the units that change adds hold more
     descriptions. It needs no new reading by either pass.
   - A GSD decision attributed to no one records why: its discuss session is
