@@ -148,8 +148,7 @@ strip_excluded() {
 # stops the release.
 #
 # Mining's dictionary is built here, not committed: SCOWL
-# holds words the repo's sanitise hook
-# refuses in a commit. On the runner it comes from Ubuntu's wbritish
+# holds words git-scrub refuses in a commit. On the runner it comes from Ubuntu's wbritish
 # and wamerican packages, the same lists tools/build-wordlist.sh reads locally.
 BUILD_OUTPUTS=(pylib/vdp/data/words.txt pylib/vdp/data/WORDS-LICENCE.txt)
 build() {

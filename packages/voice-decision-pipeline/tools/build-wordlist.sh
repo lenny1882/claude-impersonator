@@ -9,9 +9,9 @@
 #
 #   packages/voice-decision-pipeline/tools/build-wordlist.sh
 #
-# Writes words.txt and WORDS-LICENCE.txt, neither committed: both are
-# holds words the repo's sanitise hook
-# (test/run-tests.sh does it when missing);
+# Writes words.txt and WORDS-LICENCE.txt, neither committed: they
+# hold words git-scrub refuses in a commit. Run it before the tests in a fresh
+# checkout (test/run-tests.sh does it when missing);
 # the release workflow runs it through manifest.sh's build(). Logs to
 # /tmp/voice-decision-pipeline-build-wordlist.log.
 set -euo pipefail
